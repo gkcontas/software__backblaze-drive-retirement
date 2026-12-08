@@ -1,0 +1,7 @@
+model,upstream_rows_with_serial,upstream_failure_flags,matched_extract_rows,matched_extract_failure_flags
+Hitachi HDS5C3030ALA630,252603,9,58323,3
+ST3000DM001,238720,132,54666,24
+ST31500341AS,32352,24,16568,11
+ST31500541AS,105798,15,34102,7
+ST4000DM000,226217,16,53861,1
+WDC WD30EZRX,25425,10,12937,7

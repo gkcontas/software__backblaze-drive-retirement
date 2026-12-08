@@ -1,51 +1,43 @@
 schema_version = "1.1"
-artifacts = []
+artifacts = ["/app/submission"]
 
 [task]
 name = "terminal/software__backblaze-drive-retirement"
-description = ""
-keywords = []
+description = "Reconcile live drive identities with Backblaze SMART history, estimate failure and competing exit incidence, and value carrier information and insure maintenance schedules against the worst weighted delivery regrets."
+keywords = ["backblaze", "data-engineering", "smart", "competing-risks", "point-in-time-join", "optimization"]
+
 [[task.authors]]
-name = ""
-email = ""
+name = "Gustavo"
+email = "guka3276@expert.micro1.ai"
 
 [metadata]
 source = "m1-rl-envs"
 environment_id = "terminal"
-task_id = ""
-# Task domain: Software, Operations, Security, ML, Science,
-# Hardware, or Media. Pick by the field the work is IN, not by
-# what you do in the terminal — debugging is a tag, not a domain.
-# Case-sensitive, and it must match the <domain>__ segment of [task].name above
-# (lowercased, e.g. Hardware -> hardware).
-category = ""
-# Choose the subdomain in Realm. RV uses a release-time snapshot and warns
-# when a label is missing; Realm validates on upload. e.g. Software: Algorithms,
-# Systems, Backend & Distributed Systems, Databases, Data Engineering, ...
-subcategory = ""
-# Why a capable model fails this task, and what the intended failure mode is.
-# The Runs tab measures difficulty; this is where you explain it.
-difficulty_explanation = """
-"""
-# How the reference solution actually performs the task.
-solution_explanation = """
-"""
-# How the verifier decides success independently of the supplied fixture.
-verification_explanation = """
-"""
+task_id = "13280"
+category = "Software"
+subcategory = "Data Engineering"
 author_name = ""
 author_email = ""
-tags = []
-expert_time_estimate_hours = 0.0
+tags = ["backblaze", "temporal-reconciliation", "reliability", "resource-allocation"]
+expert_time_estimate_hours = 7.0
+difficulty_explanation = """
+Resolve effective-dated drive identities and build equal-drive weighted competing-risk curves from overlapping landmarks. Buy an information channel and dispatch using dated message histories and earlier SKU installations while enforcing a separate inventory and budget in each possible world. Compare policies against fee-free perfect-information ceilings with a weighted tail of regret, then expected value and spend. A selected swap may be optional even if it is compulsory under the chosen channel.
+"""
+solution_explanation = """
+The oracle reconstructs the telemetry in calendar time with rational risk arithmetic. It enumerates feasible branch schedules, groups them by decisions that must agree across indistinguishable histories, and joins groups compatible under the signals earned by earlier swaps. It preserves the intersection of selected rows across economic ties, including ties between information channels.
+"""
+verification_explanation = """
+An independent verifier represents each information history and swap with a binary decisions with explicit prerequisites for observing gated signals, including cumulative inventory bounds in every compatible world. It computes independent perfect-information ceilings and optimizes the weighted regret tail and subsequent priorities. Alternate optimal solutions certify mandatory swaps. Small replays exercise fee affordability, partial tail mass, information memory, same-day qualification, ties across channels and alternative quotes.
+"""
 
 [verifier]
-timeout_sec = 3600.0
+timeout_sec = 300.0
 environment_mode = "separate"
+user = "root"
 
-# Multi-hour budgets are expected for contract-and-rulebook tasks that drive a
-# live service; raise this to what the task actually needs (up to 18000).
 [agent]
 timeout_sec = 900.0
+user = "agent"
 
 [environment]
 build_timeout_sec = 600.0
@@ -53,7 +45,8 @@ cpus = 2
 memory_mb = 4096
 storage_mb = 10240
 gpus = 0
-network_mode = "public"
+network_mode = "allowlist"
+allowed_hosts = []
 mcp_servers = []
 
 [verifier.env]

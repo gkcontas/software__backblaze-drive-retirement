@@ -1,0 +1,4 @@
+scenario_id,weight
+DIVERTED,1
+ON_TIME,4
+DELAYED,2

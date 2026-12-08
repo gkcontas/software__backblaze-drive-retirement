@@ -1,0 +1,7 @@
+model_code,model,family,sku
+S3,ST3000DM001,desktop-3t,bay-a
+S4,ST4000DM000,desktop-4t,bay-b
+S15G,ST31500541AS,desktop-legacy,bay-a
+S15B,ST31500341AS,desktop-legacy,bay-a
+H3,Hitachi HDS5C3030ALA630,desktop-3t,bay-b
+W3,WDC WD30EZRX,desktop-3t,bay-b

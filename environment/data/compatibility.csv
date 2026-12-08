@@ -1,0 +1,5 @@
+requested_sku,sku,extra_minutes,extra_cost_units
+bay-b,bay-b,0,0
+bay-a,bay-a,0,0
+bay-b,bay-flex,3,7
+bay-a,bay-flex,6,4

@@ -1,6 +1,7 @@
 #!/bin/bash
 
 mkdir -p /logs/verifier
+chmod 0700 /tests
 python3 -I -m pytest /tests/test_outputs.py -rA
 
 if [ $? -eq 0 ]; then
