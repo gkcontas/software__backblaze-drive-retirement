@@ -24,7 +24,6 @@ MODELS = {
 START, END = "2013-10-24", "2013-12-17"
 CUTOFF = "2013-12-16"
 LOOKBACK = (date.fromisoformat(CUTOFF) - timedelta(days=7)).isoformat()
-NEXT_DAY = (date.fromisoformat(CUTOFF) + timedelta(days=1)).isoformat()
 PARTIAL = {"2013-11-06", "2013-11-21", "2013-12-03"}
 SMART = ("smart_5_raw", "smart_187_raw", "smart_197_raw")
 
@@ -109,8 +108,13 @@ def operational_tables(dest, history):
         "WR-015": (24, 5, 40000),
         "WR-018": (29, 28, 2577),
     }
+    # Simulated handoffs, intentionally spread out before the planning date.
+    handoffs = {4: "2013-11-08", 9: "2013-11-20", 15: "2013-12-05", 25: "2013-12-10"}
+    predecessor_tracks = sorted((max(track), key) for key, track in history.items()
+                                if START in track and "2013-11-04" <= max(track) < CUTOFF)
+    unavailable_predecessors = {pools["inactive"][-1]}
 
-    def add(site, pod, key, *, hold=0, mode="current", settings=None):
+    def add(site, pod, key, *, hold=0, vacated=None, settings=None):
         number = len(tickets) + 1
         ticket, slot = f"WR-{number:03}", f"S{(number - 1) // 3 + 1:02}"
         minutes, cost, loss = settings or (
@@ -121,18 +125,25 @@ def operational_tables(dest, history):
             18: (0, 0), 25: (4, 9), 27: (4, 9),
         }.get(number, (0, 9))
         tickets.append((ticket, site, slot, pod, minutes, cost, loss, hold, earliest, latest))
+
+        def place(device, start, end=""):
+            model, drive = device
+            aliases.append((site, slot, start, end, MODELS[model][0], drive))
+
+        if vacated or number in handoffs:
+            boundary = vacated or handoffs[number]
+            # Choose an already-observed predecessor with a final sighting close to
+            # the handoff. Do not reuse the separately selected inactive target.
+            _, older = next((last, device) for last, device in reversed(predecessor_tracks)
+                            if last < boundary and device not in unavailable_predecessors)
+            unavailable_predecessors.add(older)
+            place(older, START, boundary)
         if key is None:
             return
-        model, drive = key
-        if mode == "expired":
-            aliases.append((site, slot, "2013-10-01", CUTOFF, MODELS[model][0], drive))
-            return
-        older = pools["stable"][-number]
-        aliases.extend((
-            (site, slot, "2013-10-01", CUTOFF, MODELS[older[0]][0], older[1]),
-            (site, slot, CUTOFF, NEXT_DAY, MODELS[model][0], drive),
-            (site, slot, NEXT_DAY, "", MODELS[older[0]][0], older[1]),
-        ))
+        first = min(history[key])
+        installed = handoffs.get(number, first)
+        assert first <= installed < CUTOFF
+        place(key, installed)
 
     repeated = None
     for pod_number in range(9):
@@ -153,7 +164,7 @@ def operational_tables(dest, history):
                     settings = (23, 7, 20000)
             add(site, pod, key, settings=settings)
 
-    add("CRANE", "P1", pools["alert"].pop(), mode="expired")
+    add("CRANE", "P1", None, vacated="2013-12-13")
     add("FEN", "P2", pools["inactive"].pop())
     add("LOOM", "P3", pools["failed"].pop(), hold=1)
     add("CRANE", "P1", pools["stable"].pop(), hold=1)

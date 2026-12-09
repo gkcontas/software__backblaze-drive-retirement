@@ -39,11 +39,11 @@ def ordinal(day):
     return date.fromisoformat(day).toordinal()
 
 
-def read_histories(directory, covered, cutoff):
+def read_histories(directory, covered):
     histories = defaultdict(dict)
     for row in csv_rows(directory, "smart.csv.gz"):
         day = ordinal(row["date"])
-        if day in covered and day <= cutoff:
+        if day in covered:
             features = tuple(int(row[field]) if row[field] else None for field in SMART)
             histories[row["model"], row["drive"]][day] = int(row["failure"]), features
     return histories
@@ -250,8 +250,8 @@ def main():
     policy = json.loads((args.input / "policy.json").read_text(encoding="utf-8"))
     cutoff = ordinal(policy["cutoff"])
     covered = {ordinal(row["date"]) for row in csv_rows(args.input, "calendar.csv")
-               if row["covered"] == "1"}
-    histories = read_histories(args.input, covered, cutoff)
+               if row["covered"] == "1" and row["date"] <= policy["cutoff"]}
+    histories = read_histories(args.input, covered)
     models = list(csv_rows(args.input, "models.csv"))
     catalog = {row["model"]: row for row in models}
     codes = {row["model_code"]: row for row in models}

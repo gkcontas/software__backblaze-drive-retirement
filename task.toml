@@ -3,7 +3,7 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "terminal/software__backblaze-drive-retirement"
-description = "Reconcile live drive identities with Backblaze SMART history, estimate failure and competing exit incidence, and value carrier information and insure maintenance schedules against the worst weighted delivery regrets."
+description = "Use Backblaze drive records to check which maintenance tickets need attention. Estimate failure risk and schedule replacements within the available stock, crew time, and budget as delivery updates arrive."
 keywords = ["backblaze", "data-engineering", "smart", "competing-risks", "point-in-time-join", "optimization"]
 
 [[task.authors]]

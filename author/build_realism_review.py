@@ -144,7 +144,7 @@ def write_views(data, evidence, calendar, histories, sources, totals, archive):
     policy = json.loads((data / "policy.json").read_text(encoding="utf-8"))
     targets = targets_at_cutoff(data, policy["cutoff"])
     cutoff = date.fromisoformat(policy["cutoff"])
-    covered_days = sorted(day for day, covered in calendar.items() if covered)
+    covered_days = sorted(day for day, covered in calendar.items() if covered and day <= cutoff)
     outcome_counts = defaultdict(Counter)
     cohort_drives = set()
     labels_by_drive = {device: label for label, device in CASES.items()}
@@ -155,7 +155,7 @@ def write_views(data, evidence, calendar, histories, sources, totals, archive):
         follow_up = [day for day in covered_days
                      if 0 < (day - landmark).days <= policy["horizon_days"]]
         for device, track in histories.items():
-            if track.get(landmark, (None,))[0] == "0":
+            if landmark in covered_days and track.get(landmark, (None,))[0] == "0":
                 cause, end = episode_end(track, landmark, follow_up, policy["exit_misses"])
                 outcome_counts[stamp][cause] += 1
                 cohort_drives.add(device)
@@ -200,6 +200,9 @@ def write_index(data, evidence, calendar, histories, totals, archive, outcomes, 
         for _, *raw in track.values():
             measurements.update(field for field, value in zip(SMART, raw, strict=True) if value != "")
     view = evidence.name
+    slots = list(table(data / "slot_history.csv"))
+    successor_dates = {r["valid_from"] for r in slots if not r["valid_to"] and r["valid_from"] != START}
+    handoffs = sorted({r["valid_to"] for r in slots} & successor_dates)
     trajectory_lines = [
         f"| [{label}]({view}/{label}.csv) | {model} | `{drive}` | {request} | {cutoff} | {count} |"
         f" {landmark} / {cause} / {end} |"
@@ -226,6 +229,15 @@ def write_index(data, evidence, calendar, histories, totals, archive, outcomes, 
         "failure flag within the supplied dates. The censored case stays healthy through December 15. "
         "The ordinary return is missing for three covered dates after November 14 and then reappears. "
         "Exit and censoring describe what the simulated coverage policy can infer from the task feed.",
+        "",
+        "## Simulated slot histories", "",
+        f"The slot ledger has {len(slots)} rows: {sum(not r['valid_to'] for r in slots)} open incumbent "
+        f"assignments and {sum(bool(r['valid_to']) for r in slots)} ended assignments. Handoffs occur on "
+        f"{', '.join(handoffs)}. CRANE/S10 is vacant at cutoff, while FEN/S10 still maps to the absent target. "
+        "The placements and changes are benchmark constructions, not recorded Backblaze operations; only the "
+        "telemetry is sourced from the archive.",
+        "",
+        f"- Task `slot_history.csv` SHA-256 `{sha256(data / 'slot_history.csv')}`",
         "",
         "## Upstream reconciliation", "",
         f"The row-by-row audit matched all {rows:,} extract rows, including {failures} published failure flags, "

@@ -17,6 +17,12 @@ Start with the two Hitachi targets. The rising drive's raw SMART 5 goes from 41 
 
 For the ordinary exit, the last task sighting is December 2. The upstream file flags a failure on December 3, an uncovered day whose row was filtered out. The replay confirms exit on December 6 after the covered absences on December 4, 5 and 6. The absent target, by contrast, has no upstream failure flag within the supplied dates. The censored case stays healthy through December 15. The ordinary return is missing for three covered dates after November 14 and then reappears. Exit and censoring describe what the simulated coverage policy can infer from the task feed.
 
+## Simulated slot histories
+
+The slot ledger has 35 rows: 30 open incumbent assignments and 5 ended assignments. Handoffs occur on 2013-11-08, 2013-11-20, 2013-12-05, 2013-12-10. CRANE/S10 is vacant at cutoff, while FEN/S10 still maps to the absent target. The placements and changes are benchmark constructions, not recorded Backblaze operations; only the telemetry is sourced from the archive.
+
+- Task `slot_history.csv` SHA-256 `425e474c248ce9541fe991063c6e56e979d49beaec409e59d56c4327d1f873cb`
+
 ## Upstream reconciliation
 
 The row-by-row audit matched all 230,457 extract rows, including 53 published failure flags, across 6 models and 4,654 pseudonymized drives. It checked the selected row set plus the date, model, failure flag and all three raw SMART fields for each retained row. It also checked that every retained drive ID maps consistently to one full hash across the period.

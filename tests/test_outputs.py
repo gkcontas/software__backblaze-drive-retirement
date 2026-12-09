@@ -414,8 +414,9 @@ def best_dispatch(inputs, audit, curves, tickets, budget):
 def expectations(inputs):
     """Independent oracle: compute episodes, audit, and verify dispatch."""
     policy = json.loads((inputs / "policy.json").read_text())
+    cutoff = date.fromisoformat(policy["cutoff"])
     covered = {date.fromisoformat(row["date"]) for row in table(inputs / "calendar.csv")
-               if row["covered"] == "1"}
+               if row["covered"] == "1" and row["date"] <= policy["cutoff"]}
     traces = history_from(inputs / "smart.csv.gz", covered)
     catalog = table(inputs / "models.csv")
     models = {m["model"]: m for m in catalog}
@@ -437,7 +438,6 @@ def expectations(inputs):
     episodes.sort()
 
     audit = []
-    cutoff = date.fromisoformat(policy["cutoff"])
     calibrations, curves = {}, {}
     for ident, job in sorted(tickets.items()):
         matches = [rec for rec in history if (rec["site"], rec["slot"]) == (job["site"], job["slot"])
@@ -527,6 +527,8 @@ def replay(inputs, output):
                ("dispatch.csv", (*SCENARIO_DISPATCH, "standing") if has_scenarios else DISPATCH, dispatch_rows)]
     if has_scenarios:
         reports.append(("policy.csv", ("scenario_id","channel","ceiling","net_value","regret","tail_units"), ledger))
+    else:
+        assert not os.path.lexists(output / "policy.csv"), "unexpected policy.csv without scenarios.csv"
     for name, header, rows in reports:
         with (output / name).open(encoding="utf-8", newline="") as file:
             records = csv.reader(file)
@@ -725,6 +727,49 @@ def short_timeline(inputs, landmarks):
               "horizon_days": 3, "exit_misses": 3, "min_drives": 1, "budget_units": 6}
     (inputs / "policy.json").write_text(json.dumps(policy), encoding="utf-8")
     return policy
+
+
+def test_lookback_boundary(scratch):
+    """The final in-window day counts; the previous day cannot supply a comparison."""
+    case = scratch / "lookback"
+    short_timeline(case, ["2024-02-05"])
+    write_table(case / "smart.csv.gz", SMART, [
+        (f"2024-02-{day:02}", "Atlas", drive, 0, value, "", "")
+        for drive, earlier_landmark, earlier_cutoff in (("inside", 3, 10), ("outside", 2, 9))
+        for day, value in ((earlier_landmark, 0), (5, 1), (earlier_cutoff, 0), (12, 1))
+    ])
+    write_table(case / "slot_history.csv", SLOTS,
+                [("east", drive, "2024-02-01", "", "xa", drive) for drive in ("inside", "outside")])
+    write_table(case / "tickets.csv", TICKETS,
+                [(drive, "east", drive, "P", 1, 0, 1, 0, 0, 3) for drive in ("inside", "outside")])
+    one_window(case, {"east": 1}, {"east": {"SATA": 1}})
+
+    episodes, audit, _ = replay(case, scratch / "candidate" / "lookback")
+    assert [(row[2], row[4]) for row in episodes] == [("inside", "RISING"), ("outside", "ALERT")]
+    assert [(row[0], row[5]) for row in audit] == [("inside", "RISING"), ("outside", "ALERT")]
+
+
+def test_followup_stops_at_cutoff(scratch):
+    """Ignore future failure and healthy rows, and do not count future dates as misses."""
+    case = scratch / "cutoff"
+    short_timeline(case, ["2024-02-11"])
+    write_table(case / "calendar.csv", DATES, [(f"2024-02-{day:02}", 1) for day in range(1, 15)])
+    write_table(case / "smart.csv.gz", SMART, [
+        (f"2024-02-{day:02}", "Atlas", drive, failed, "", "", "")
+        for drive, readings in (("future-failure", [(11, 0), (12, 0), (13, 1)]),
+                                ("future-return", [(11, 0), (14, 0)]),
+                                ("missing", [(11, 0)]))
+        for day, failed in readings
+    ])
+    write_table(case / "slot_history.csv", SLOTS, [])
+    write_table(case / "tickets.csv", TICKETS, [])
+    one_window(case, {}, {})
+
+    episodes, audit, dispatch = replay(case, scratch / "candidate" / "cutoff")
+    assert [(row[2], *row[-2:]) for row in episodes] == [
+        ("future-failure", "CENSORED", 1), ("future-return", "CENSORED", 0), ("missing", "CENSORED", 0),
+    ]
+    assert not audit and not dispatch
 
 
 def test_repeat_exclusion_and_late_benefit(scratch):

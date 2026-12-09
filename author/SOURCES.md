@@ -4,6 +4,8 @@ The telemetry is a deterministic extract of Backblaze Drive Stats 2013. It conta
 
 The calendar coverage flags, model groupings, replacement part compatibility, staged stock deliveries, delivery scenarios, likelihood weights, channel fees and carrier bulletins, maintenance windows, slot history, tickets, and dispatch policy are simulated for this benchmark. A reported exit is the benchmark's coverage-based inference.
 
+Most simulated slot occupants are already in place at the start of the extract. Four slots have staggered handoffs before cutoff, and one is vacated without a recorded replacement. Observed dates anchor the synthetic placements, but the SMART archive does not establish any of these slot assignments, installations, or removals. A slot can still map to a drive with no cutoff reading.
+
 - [Backblaze Drive Stats documentation and download index](https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data#downloadingTheRawTestData)
 - [Backblaze Drive Stats 2013 archive](https://f001.backblazeb2.com/file/Backblaze-Hard-Drive-Data/data_2013.zip)
 
