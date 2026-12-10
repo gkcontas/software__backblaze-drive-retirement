@@ -27,4 +27,4 @@ policy.csv: scenario_id,channel,ceiling,net_value,regret,tail_units
 
 Dispatch keys: (scenario_id,ticket_id,wave,sku). With scenarios.csv, write policy.csv and include scenario_id and standing in dispatch.csv. Repeat shared swaps per scenario. Only without scenarios.csv, omit policy.csv, scenario_id and standing; maximize value, minimize spend, then minimize sorted keys lexicographically. Then channels.csv, bulletins.csv and policy.json's tail_weight may be absent.
 
-After UNMAPPED leave remaining fields blank, other ineligible rows retain only model, drive and family after status. Eligible rows include the requested SKU.
+After UNMAPPED leave remaining fields blank, other ineligible rows retain only model, drive and family after status. Eligible rows include requested SKU.
