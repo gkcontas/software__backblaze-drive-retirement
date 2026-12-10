@@ -2,7 +2,7 @@
 
 mkdir -p /logs/verifier
 chmod 0700 /tests
-python3 -I -m pytest /tests/test_outputs.py -rA
+/opt/retirement/db/service python3 -I -m pytest -x /tests/test_outputs.py /tests/report_regressions.py -rA
 
 if [ $? -eq 0 ]; then
   echo 1 > /logs/verifier/reward.txt

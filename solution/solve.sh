@@ -2,6 +2,8 @@
 set -euo pipefail
 
 install -d /app/submission
-install -m 0755 /solution/run.sh /app/submission/
-install -m 0644 /solution/planner.py /solution/portfolio.py /app/submission/
-/app/submission/run.sh /app/data /app/output
+install -m 0644 /solution/migrate.sql /app/submission/
+if [ "$(id -u)" -eq 0 ]; then
+  exec runuser -u agent -- psql -X -v ON_ERROR_STOP=1 -f /app/submission/migrate.sql
+fi
+exec psql -X -v ON_ERROR_STOP=1 -f /app/submission/migrate.sql

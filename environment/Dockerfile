@@ -19,11 +19,19 @@ RUN apt-get update \
 RUN mkdir -p /app /logs/verifier
 # === END realm base ===
 
-RUN apt-get update \
- && apt-get install -y --no-install-recommends python3-scipy \
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY data/ /app/data/
+COPY db/ /opt/retirement/db/
+COPY consumer/ /opt/retirement/
 
 RUN useradd --create-home --shell /bin/bash agent \
- && install -d -o agent -g agent /app/submission /app/output
+ && install -d -o agent -g agent /app/submission /app/output \
+ && chmod 0755 /opt/retirement/report /opt/retirement/db/service \
+ && bash /opt/retirement/db/build-db
+
+ENV PGHOST=/run/retirement PGDATABASE=retirement
+HEALTHCHECK --interval=2s --timeout=3s --start-period=10s CMD runuser -u agent -- psql -XAtqc 'SELECT 1 FROM legacy.policy' || exit 1

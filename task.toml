@@ -3,8 +3,8 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "terminal/software__backblaze-drive-retirement"
-description = "Use Backblaze drive records to check which maintenance tickets need attention. Estimate failure risk and schedule replacements within the available stock, crew time, and budget as delivery updates arrive."
-keywords = ["backblaze", "data-engineering", "smart", "competing-risks", "point-in-time-join", "optimization"]
+description = "Migrate a populated, running PostgreSQL 16 maintenance database backed by real Backblaze telemetry. Ingest late and duplicate slot events transactionally and reconstruct assignments as known at dispatch time for a supplied optimizer."
+keywords = ["postgresql", "sql", "bitemporal", "migration", "idempotency", "backblaze"]
 
 [[task.authors]]
 name = "Gustavo"
@@ -15,19 +15,19 @@ source = "m1-rl-envs"
 environment_id = "terminal"
 task_id = "13280"
 category = "Software"
-subcategory = "Data Engineering"
-author_name = ""
-author_email = ""
-tags = ["backblaze", "temporal-reconciliation", "reliability", "resource-allocation"]
-expert_time_estimate_hours = 7.0
+subcategory = "Databases"
+author_name = "Gustavo"
+author_email = "guka3276@expert.micro1.ai"
+tags = ["postgresql", "bitemporal", "transactions", "backblaze"]
+expert_time_estimate_hours = 3.0
 difficulty_explanation = """
-Resolve effective-dated drive identities and build equal-drive weighted competing-risk curves from overlapping landmarks. Buy an information channel and dispatch using dated message histories and earlier SKU installations while enforcing a separate inventory and budget in each possible world. Compare policies against fee-free perfect-information ceilings with a weighted tail of regret, then expected value and spend. A selected swap may be optional even if it is compulsory under the chosen channel.
+Migrate interval boundaries into bitemporal assignment points without losing vacancies or historical views. Validate JSON types, canonicalize dates and timestamp instants, distinguish replays from conflicting reuse, and keep multi-event writes atomic under concurrent retry. Late corrections must affect only the applicable effective and knowledge slices.
 """
 solution_explanation = """
-The oracle reconstructs the telemetry in calendar time with rational risk arithmetic. It enumerates feasible branch schedules, groups them by decisions that must agree across indistinguishable histories, and joins groups compatible under the signals earned by earlier swaps. It preserves the intersection of selected rows across economic ties, including ties between information channels.
+The migration builds immutable baseline points and an event ledger with identity, coordinate and foreign-key constraints. It serializes ingestion transactions, validates and normalizes each object, and raises on any conflict. The SQL read combines visible points, picks the latest effective date and knowledge timestamp per slot, then filters vacancies. A supplied consumer feeds this snapshot to the existing risk and dispatch optimizer.
 """
 verification_explanation = """
-An independent verifier represents each information history and swap with a binary decisions with explicit prerequisites for observing gated signals, including cumulative inventory bounds in every compatible world. It computes independent perfect-information ceilings and optimizes the weighted regret tail and subsequent priorities. Alternate optimal solutions certify mandatory swaps. Small replays exercise fee affordability, partial tail mass, information memory, same-day qualification, ties across channels and alternative quotes.
+The verifier runs submitted SQL as an unprivileged role in an isolated copy of the populated database. Direct SQL probes cover effective and knowledge boundaries, shuffled events, normalized replays, conflict rollback, caller rollback, recovery, migration reruns and concurrent writes. Independent report regressions check the supplied downstream consumer against historic and revised snapshot assignments.
 """
 
 [verifier]

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+bin=/usr/lib/postgresql/16/bin
+data=/var/lib/retirement
+install -d -m 0755 -o postgres -g postgres /run/retirement
+runuser -u postgres -- "$bin/pg_ctl" -D "$data" -w -t 30 -l "$data/service.log" start
+stop() { runuser -u postgres -- "$bin/pg_ctl" -D "$data" -m fast -w stop; }
+trap stop EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+"$@" &
+wait "$!"
