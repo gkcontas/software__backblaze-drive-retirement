@@ -1,6 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
+/opt/retirement/db/service
+
 install -d /app/submission
 install -m 0644 /solution/migrate.sql /app/submission/
 if [ "$(id -u)" -eq 0 ]; then

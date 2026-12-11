@@ -1,0 +1,26 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+bin=/usr/lib/postgresql/16/bin
+data=/var/lib/retirement
+socket=/run/retirement
+
+/usr/bin/install -d -m 0755 "$socket"
+
+exec 9>"$data/start.lock"
+/usr/bin/flock -x 9
+
+if ! "$bin/pg_ctl" -D "$data" status >/dev/null 2>&1; then
+    if ! "$bin/pg_ctl" -D "$data" -w -t 30 -l "$data/service.log" start 9>&- >&2; then
+        echo "pg_ctl start failed, last log lines:" >&2
+        /usr/bin/tail -n 20 "$data/service.log" >&2
+        exit 1
+    fi
+fi
+
+if ! PGCONNECT_TIMEOUT=5 "$bin/psql" -X -h "$socket" -d retirement -v ON_ERROR_STOP=1 -Atqc 'SELECT 1' >/dev/null 2>&1; then
+    echo "PostgreSQL started but rejecting connections, last log lines:" >&2
+    /usr/bin/tail -n 20 "$data/service.log" >&2
+    exit 1
+fi

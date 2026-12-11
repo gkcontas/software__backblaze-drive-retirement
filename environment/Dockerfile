@@ -21,17 +21,32 @@ RUN mkdir -p /app /logs/verifier
 
 RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
  && apt-get update \
- && apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 \
+ && apt-get install -y --no-install-recommends \
+        postgresql-16 postgresql-client-16 \
+        gcc libc6-dev \
  && rm -rf /var/lib/apt/lists/*
 
+COPY entrypoint.sh /opt/retirement/entrypoint.sh
 COPY data/ /app/data/
 COPY db/ /opt/retirement/db/
 COPY consumer/ /opt/retirement/
 
 RUN useradd --create-home --shell /bin/bash agent \
- && install -d -o agent -g agent /app/submission /app/output \
- && chmod 0755 /opt/retirement/report /opt/retirement/db/service \
- && bash /opt/retirement/db/build-db
+ && gcc -O2 -o /opt/retirement/db/start-native /opt/retirement/db/start-postgres.c \
+ && rm /opt/retirement/db/start-postgres.c \
+ && chown postgres:agent /opt/retirement/db/start-native \
+ && chmod 4510 /opt/retirement/db/start-native \
+  && install -d -o agent -g agent /app/submission /app/output \
+  && chmod 0755 /opt/retirement/report /opt/retirement/db/service \
+     /opt/retirement/entrypoint.sh \
+     /opt/retirement/db/do-start \
+  && bash /opt/retirement/db/build-db \
+  && apt-get remove -y gcc libc6-dev \
+  && apt-get autoremove -y \
+  && rm -rf /var/lib/apt/lists/*
 
 ENV PGHOST=/run/retirement PGDATABASE=retirement
-HEALTHCHECK --interval=2s --timeout=3s --start-period=10s CMD runuser -u agent -- psql -XAtqc 'SELECT 1 FROM legacy.policy' || exit 1
+HEALTHCHECK --interval=2s --timeout=3s --start-period=10s CMD if [ "$(id -u)" = 0 ]; then exec runuser -u agent -- psql -XAtqc 'SELECT 1 FROM legacy.policy'; else exec psql -XAtqc 'SELECT 1 FROM legacy.policy'; fi
+
+ENTRYPOINT ["/opt/retirement/entrypoint.sh"]
+CMD ["sleep", "infinity"]

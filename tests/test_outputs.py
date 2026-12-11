@@ -63,10 +63,13 @@ def ingest(events, **kw):
         return int(result)
 
 
-def event(ident, key, effective, known, device=None):
-    model, drive = device or (None, None)
-    return dict(event_id=ident, site=key[0], slot=key[1], effective_on=effective,
-                learned_at=known, model_code=model, drive=drive)
+def leg(key, before, after):
+    return dict(site=key[0], slot=key[1], before=before, after=after)
+
+
+def event(ident, effective, known, *legs, manifest=None):
+    return dict(event_id=ident, manifest_id=manifest or ident, effective_on=effective,
+                learned_at=known, legs=list(legs) or None)
 
 
 def migrate():
@@ -84,10 +87,13 @@ def db():
     devices = [(r["model_code"], r["drive"]) for r in rows(
         "SELECT d.model_code, d.drive FROM legacy.drives d JOIN legacy.models m USING (model_code) "
         "JOIN legacy.smart s USING (model,drive) WHERE s.date = DATE '2013-12-16' AND s.failure = 0 "
+        "AND NOT EXISTS (SELECT FROM legacy.slot_history h WHERE (h.model_code,h.drive)=(d.model_code,d.drive)) "
         "ORDER BY d.model_code, d.drive LIMIT 30")]
     # Fresh operational identifiers and a real-identity slot with a gap and a reinstall.
-    extra = [("CUTOVER", "bay-early"), ("CUTOVER", "bay-gap"), ("WEST ANNEX", "bay 'spare'")]
-    for site, slot in extra:
+    extra = [("CUTOVER", "bay-early"), ("CUTOVER", "bay-gap"), ("WEST ANNEX", "bay 'spare'"),
+             ("WEST ANNEX", "spare transport"), ("WEST", "ANNEX bay 'spare'"), ("CUTOVER", "reserve")]
+    auxiliary = [("QA AUX", slot) for slot in ("validation", "rollback", "left", "right", "shared")]
+    for site, slot in extra + auxiliary:
         sql("INSERT INTO legacy.slots VALUES (:'site', :'slot');", role="postgres",
             variables={"site": site, "slot": slot})
     sql("INSERT INTO legacy.slot_history VALUES "
@@ -100,27 +106,45 @@ def db():
 
 
 def expected(history, events, day, known):
+    """Independent imperative replay using tuple keys and whole-state candidates."""
     instant = datetime.fromisoformat(known)
-    visible = {}
-    if instant >= datetime.fromisoformat(BASE):
+    if instant < datetime.fromisoformat(BASE):
+        return {}
+    latest = {}
+    for e in sorted(events, key=lambda e: datetime.fromisoformat(e["learned_at"])):
+        if datetime.fromisoformat(e["learned_at"]) <= instant:
+            latest[e["manifest_id"]] = e
+    active = [e for e in latest.values() if e["legs"] is not None]
+    days = {v for h in history for v in (h["valid_from"], h["valid_to"]) if v}
+    days.update(e["effective_on"] for e in active)
+    state = {}
+    for stamp in sorted(v for v in days if v <= day):
+        assignments, cleared = {}, set()
         for h in history:
-            for when, device in ((h["valid_from"], (h["model_code"], h["drive"])), (h["valid_to"], None)):
-                if when is not None and when <= day:
-                    key = (h["site"], h["slot"])
-                    # At an adjoining boundary the occupied start beats an end.
-                    rank = (when, datetime.fromisoformat(BASE), device is not None)
-                    if key not in visible or rank > visible[key][0]:
-                        visible[key] = rank, device
-    for e in events:
-        learned = datetime.fromisoformat(e["learned_at"])
-        when = e["effective_on"]
-        if when <= day and learned <= instant:
-            key = (e["site"], e["slot"])
-            rank = (when, learned, True)
-            device = (e["model_code"], e["drive"]) if e["drive"] is not None else None
-            if key not in visible or rank > visible[key][0]:
-                visible[key] = rank, device
-    return {key: device for key, (_, device) in visible.items() if device is not None}
+            key = h["site"], h["slot"]
+            if stamp in (h["valid_from"], h["valid_to"]):
+                cleared.add(key)
+            if stamp == h["valid_from"]:
+                assignments[key] = h["model_code"], h["drive"]
+        state = {k: v for k, v in state.items() if k not in cleared and v not in assignments.values()}
+        state.update(assignments)
+        pending = sorted((e for e in active if e["effective_on"] == stamp),
+                         key=lambda e: e["manifest_id"].encode())
+        while pending:
+            for i, e in enumerate(pending):
+                entries = {(l["site"], l["slot"]): l for l in e["legs"]}
+                want = {k: tuple(l["before"]) if l["before"] is not None else None for k, l in entries.items()}
+                if any(state.get(k) != v for k, v in want.items()):
+                    continue
+                new = {k: v for k, v in state.items() if k not in entries}
+                new.update({k: tuple(l["after"]) for k, l in entries.items() if l["after"] is not None})
+                if len(new) == len(set(new.values())):
+                    state = new
+                    pending.pop(i)
+                    break
+            else:
+                break
+    return state
 
 
 def test_baseline_migration(db):
@@ -142,67 +166,111 @@ def test_baseline_migration(db):
 
 
 def test_valid_replay_and_two_clocks(db):
-    """Keep both clocks independent and deduplicate retries across migration reruns."""
-    devices, (key, gap, _), _ = db
-    a = event("work:'091'", key, "2013-11-14", "2013-12-16T12:16:15.012345Z", devices[1])
-    alias = dict(a, learned_at="2013-12-16T07:16:15.012345-05:00")
-    b = event("bay-out", key, "2013-12-03", "2013-12-16T08:30:00Z")
-    c = event("last-minute", key, "2013-11-14", "2013-12-17T17:00:00+01:00", devices[2])
-    d = event("intervening", key, "2013-11-22", "2013-12-17T10:00:00Z", devices[3])
-    e = event("correct-baseline", gap, "2013-11-01", "2013-12-18T10:00:00Z", devices[4])
+    """A correction moves effective day; selection must precede effective filtering."""
+    devices, (key, _, other, *_), _ = db
+    a = event("work:'091'", "2013-11-14", "2013-12-16T12:16:15.012345Z",
+              leg(key, None, devices[1]), leg(other, None, devices[2]))
+    alias = dict(a, learned_at="2013-12-16T07:16:15.012345-05:00", legs=a["legs"][::-1])
+    amendment = event("rescheduled", "2013-11-22", "2013-12-17T17:00:00+01:00",
+                      leg(key, None, devices[3]), manifest=a["manifest_id"])
+    withdrawal = event("cancelled", "2014-02-03", LATE, manifest=a["manifest_id"])
     assert ingest([]) == 0
-    assert ingest([b, c, e, c]) == 3
-    assert ingest([alias, d, a, b]) == 2
-    assert ingest([a, e, alias, d, c, b]) == 0
+    assert ingest([amendment, withdrawal, amendment]) == 2
+    assert ingest([alias, a]) == 1
     assert key not in snapshot("2013-11-14", "2013-12-16T12:16:15.012344Z")
     assert snapshot("2013-11-14", a["learned_at"])[key] == devices[1]
-    assert snapshot("2013-11-21", LATE)[key] == devices[2]
-    assert snapshot("2013-11-22", LATE)[key] == devices[3]
-    assert key not in snapshot("2013-12-03", LATE)
-    assert snapshot("2013-11-09", LATE)[gap] == devices[4]
-    assert gap not in snapshot("2013-11-10", LATE)
-    assert snapshot("2013-11-19", LATE)[gap] == devices[0]
+    assert key not in snapshot("2013-11-21", amendment["learned_at"])
+    assert snapshot("2013-11-22", amendment["learned_at"])[key] == devices[3]
+    assert other not in snapshot("2013-11-22", amendment["learned_at"])
+    assert key not in snapshot("2013-11-22", LATE)
     migrate()
-    assert ingest([a, b, c, d, e]) == 0
-    assert snapshot("2013-11-22", LATE)[key] == devices[3]
+    assert ingest([amendment, a, alias, withdrawal]) == 0
+
+
+def test_retroactive_chain(db):
+    """Cross-site three-cycle, same-day rescan, and changed downstream eligibility."""
+    devices, (a, _, b, c, d, e), history = db
+    x, y, z, w, v = devices[1:6]
+    t0, t1, t2, t3 = (f"2013-12-{n}T13:00:00Z" for n in (19, 20, 21, 22))
+    start = "2013-12-10"
+    day = "2013-12-11"
+    load = event("chain-init", start, t0, leg(a,None,x), leg(b,None,y), leg(c,None,z))
+    cycle = event("cycle-v1", day, t0, leg(a,x,z), leg(b,y,x), leg(c,z,y), manifest="Z-cycle")
+    # A sorts before Z but needs the cycle; 0 can match before but would duplicate x.
+    move = event("chain-move", day, t0, leg(b,x,None), leg(d,None,x), manifest="A-move")
+    steal = event("chain-steal", day, t0, leg(e,None,x), leg(c,z,w), manifest="0-steal")
+    race = event("chain-race", day, t0, leg(b,x,None), leg(e,None,x), manifest="a-race")
+    follow = event("chain-follow", "2013-12-12", t0, leg(d,x,None), leg(e,None,x), leg(a,z,v))
+    expired = event("chain-expired", day, t0, leg(a,v,w))
+    changed = event("cycle-v2", day, t1, leg(a,x,y), leg(b,y,z), leg(c,z,x), manifest="Z-cycle")
+    cancel = event("cycle-v3", day, t2, manifest="Z-cycle")
+    restored = event("cycle-v4", day, t3, *cycle["legs"], manifest="Z-cycle")
+    archive = [load, cycle, move, steal, race, follow, expired, changed, cancel, restored]
+    assert ingest(archive[::-1]) == len(archive)
+    for when in (start, day, follow["effective_on"], CUTOFF):
+        for known in (t0, t1, t2, t3):
+            assert snapshot(when, known) == expected(history, archive, when, known), (when, known)
+    assert [snapshot(CUTOFF, t).get(e) for t in (t0,t1,t2,t3)] == [x,None,None,x]
+
+
+def test_legacy_reclaims_moved_drive_and_clears_end(db):
+    """Legacy unload clears corrected occupancy and a later start reclaims the moved drive."""
+    devices, (a, gap, b, *_), history = db
+    x, y = devices[:2]
+    t = "2013-12-23T19:00:00Z"
+    events = [event("boundary-move", "2013-11-09", t, leg(gap,x,y), leg(a,None,x)),
+              event("boundary-reclaim", "2013-11-19", t, leg(gap,x,None), leg(b,None,x))]
+    assert ingest(events) == 2
+    for day in ("2013-11-09", "2013-11-10", "2013-11-19"):
+        assert snapshot(day, t) == expected(history, events, day, t)
+    assert snapshot("2013-11-19", t).get(b) == x
 
 
 VARIANTS = [
-    "object", "null", "scalar", "array_item", "missing", "extra", "blank", "numeric", "half_vacancy",
+    "object", "null", "scalar", "array_item", "missing", "extra", "blank", "numeric", "bad_pair",
     "wrong_slot", "wrong_device", "wrong_pair", "day", "bad_time", "no_offset", "precision", "baseline_time",
     "id_collision", "coordinate_collision", "stored_id", "stored_coordinate",
+    "empty_legs", "duplicate_slot", "bad_leg_keys", "bad_before", "numeric_slot", "blank_manifest",
 ]
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
 def test_invalid_batch_rolls_back_and_recovers(db, variant):
     """Reject the entire malformed batch and accept its valid prefix on retry."""
-    devices, (_, _, key), _ = db
+    devices, _, _ = db
+    key = ("QA AUX", "validation")
     index = VARIANTS.index(variant)
     effective = str(date(2014, 2, 1) + timedelta(days=index * 2))
     prior_day = str(date.fromisoformat(effective) - timedelta(days=1))
     known = "2014-01-20T08:00:00Z"
-    anchor_device = devices[index + 1]
-    anchor = event("recovery/" + variant, key, effective, known, anchor_device)
-    other = event("invalid/" + variant, key, effective, "2014-01-20T09:00:00Z", devices[6])
+    anchor = event("recovery/" + variant, effective, known, leg(key, None, None))
+    other = event("invalid/" + variant, effective, "2014-01-20T09:00:00Z", leg(key, None, devices[6]))
+    def with_leg(**changes):
+        return [anchor, dict(other, legs=[dict(other["legs"][0], **changes)])]
+
     if variant in ("stored_id", "stored_coordinate"):
-        stored = event("stored/" + variant, key, prior_day, known, devices[7])
+        stored = event("stored/" + variant, prior_day, known)
         assert ingest([stored]) == 1
     bad = {
         "object": other, "null": None, "scalar": True, "array_item": [anchor, []],
-        "missing": [anchor, {k: v for k, v in other.items() if k != "drive"}],
+        "missing": [anchor, {k: v for k, v in other.items() if k != "legs"}],
         "extra": [anchor, dict(other, arrived_at=known)], "blank": [anchor, dict(other, event_id=" \t ")],
-        "numeric": [anchor, dict(other, event_id=17)], "half_vacancy": [anchor, dict(other, drive=None)],
-        "wrong_slot": [anchor, dict(other, slot="not registered")],
-        "wrong_device": [anchor, dict(other, drive="d-does-not-exist")],
-        "wrong_pair": [anchor, dict(other, model_code="W3")],
+        "numeric": [anchor, dict(other, event_id=17)], "bad_pair": with_leg(after=[devices[6][0], None]),
+        "wrong_slot": with_leg(slot="not registered"),
+        "wrong_device": with_leg(after=[devices[6][0], "d-does-not-exist"]),
+        "wrong_pair": with_leg(after=["W3" if devices[6][0] != "W3" else "B3", devices[6][1]]),
         "day": [anchor, dict(other, effective_on="2013-11-31")],
         "bad_time": [anchor, dict(other, learned_at="2013-12-20T24:00:00Z")],
         "no_offset": [anchor, dict(other, learned_at="2013-12-20T09:00:00")],
         "precision": [anchor, dict(other, learned_at="2013-12-20T09:00:00.0000001Z")],
         "baseline_time": [anchor, dict(other, learned_at="2013-12-16T09:00:00+01:00")],
         "id_collision": [anchor, dict(other, event_id=anchor["event_id"])],
-        "coordinate_collision": [anchor, dict(other, learned_at="2014-01-20T03:00:00-05:00")],
+        "coordinate_collision": [anchor, dict(other, manifest_id=anchor["manifest_id"],
+                                              learned_at="2014-01-20T03:00:00-05:00")],
+        "empty_legs": [anchor, dict(other, legs=[])],
+        "duplicate_slot": [anchor, dict(other, legs=other["legs"] * 2)],
+        "bad_leg_keys": with_leg(note="move"), "bad_before": with_leg(before=["unknown", "drive"]),
+        "numeric_slot": with_leg(slot=17), "blank_manifest": [anchor, dict(other, manifest_id="\n\t ")],
     }.get(variant)
     if variant == "stored_id":
         bad = [anchor, dict(other, event_id=stored["event_id"])]
@@ -212,14 +280,15 @@ def test_invalid_batch_rolls_back_and_recovers(db, variant):
     ingest(bad, error=True)
     assert snapshot(effective, known) == before
     assert ingest([anchor]) == 1
-    assert snapshot(effective, known)[key] == anchor_device
+    assert snapshot(effective, known) == before
     assert ingest([anchor]) == 0
 
 
 def test_caller_can_rollback(db):
     """Roll back a successful ingestion under the caller's outer transaction."""
-    devices, (_, _, key), _ = db
-    item = event("caller-rolls-back", key, "2014-01-01", "2013-12-21T08:00:00Z", devices[9])
+    devices, _, _ = db
+    key = ("QA AUX", "rollback")
+    item = event("caller-rolls-back", "2014-01-01", "2013-12-21T08:00:00Z", leg(key, None, devices[9]))
     params = {"batch": json.dumps([item])}
     before = snapshot("2014-01-01", item["learned_at"])
     assert sql("BEGIN;\nSELECT maintenance.ingest(:'batch'::jsonb);\nROLLBACK;", variables=params) == "1"
@@ -230,10 +299,13 @@ def test_caller_can_rollback(db):
 
 def test_concurrent_overlapping_batches(db):
     """Accept each shared ID once while retaining both writers' disjoint updates."""
-    devices, (key, _, _), _ = db
-    shared = event("parallel:shared", key, "2014-01-16", "2013-12-23T07:20:00Z", devices[10])
-    left = event("parallel:left", key, "2014-01-17", "2013-12-22T07:20:00Z", devices[11])
-    right = event("parallel:right", key, "2014-01-18", "2013-12-22T07:20:00Z", devices[12])
+    devices, _, _ = db
+    a, b, c = [("QA AUX", x) for x in ("shared", "left", "right")]
+    t = "2013-12-23T07:20:00Z"
+    shared = event("parallel:shared", "2014-01-16", t, leg(a,None,devices[10]), leg(b,None,devices[11]))
+    alias = dict(shared, learned_at="2013-12-23T01:20:00-06:00", legs=shared["legs"][::-1])
+    left = event("parallel:left", "2014-01-17", t, leg(a,devices[10],devices[11]), leg(b,devices[11],devices[10]))
+    right = event("parallel:right", "2014-01-18", t, leg(b,devices[10],None), leg(c,None,devices[10]))
     gate = Barrier(2, timeout=5)
 
     def writer(batch):
@@ -243,36 +315,51 @@ def test_concurrent_overlapping_batches(db):
                        variables={"batch": json.dumps(batch)}))
 
     with ThreadPoolExecutor(2) as pool:
-        assert sorted(pool.map(writer, [[shared, left], [right, shared]])) == [1, 2]
-    for item, device in zip((shared, left, right), devices[10:13], strict=True):
-        assert snapshot(item["effective_on"], "2013-12-24T12:00:00Z")[key] == device
+        assert sorted(pool.map(writer, [[shared, left], [right, alias]])) == [1, 2]
+    after = snapshot(right["effective_on"], t)
+    assert (after.get(a), after.get(b), after.get(c)) == (devices[11], None, devices[10])
     assert ingest([right, shared, left]) == 0
 
 
 def test_shuffled_retroactive_archive(db):
-    """Compare historical SQL slices with an independent replay of shuffled events."""
-    devices, _, history = db
+    """Compare full historical slices for generated, interacting revision histories."""
+    devices, keys, history = db
     rng = random.Random(13280)
-    # Use independent live slots and compare many full-result slices against a Python model.
-    keys = [key for key in sorted(snapshot()) if key[0] in {"FEN", "CRANE"}]
+    keys = [keys[i] for i in (0, 2, 3, 4, 5)]
     events = []
-    for ident in range(234):
-        day = date(2013, 11, 1) + timedelta(days=rng.randrange(65))
-        instant = datetime(2013, 12, 25, tzinfo=timezone.utc) + timedelta(minutes=ident * 13)
-        events.append(event(f"archive-{rng.getrandbits(52):013x}", rng.choice(keys), str(day),
-                            instant.isoformat(), None if ident % 5 == 0 else rng.choice(devices)))
+    origin = datetime(2013, 12, 16, 8, tzinfo=timezone.utc)
+    for scene in range(10):
+        start = date(2014, 3, 1) + timedelta(days=4 * scene)
+        day, next_day = str(start + timedelta(days=1)), str(start + timedelta(days=2))
+        t0 = (origin + timedelta(seconds=120 * scene + 1)).isoformat()
+        t1 = (origin + timedelta(seconds=120 * scene + 61)).isoformat()
+        a,b,c,d,e = rng.sample(keys, len(keys))
+        x,y,z = rng.sample(devices[14:], 3)
+        prefix = f"arc-{rng.getrandbits(52):013x}"
+        root = event(prefix+"-seed", str(start), t0, leg(a,None,x), leg(b,None,y), leg(c,None,z))
+        cycle = event(prefix+"-z", day, t0, leg(a,x,y), leg(b,y,z), leg(c,z,x))
+        progress = event(prefix+"-a", day, t0, leg(c,x,None), leg(d,None,x))
+        finish = event(prefix+"-next", next_day, t0, leg(d,x,None), leg(e,None,x))
+        change = event(prefix+"-rev", day, t1, manifest=cycle["manifest_id"])
+        if scene % 2:
+            change["legs"] = [leg(a,x,z), leg(b,y,x), leg(c,z,y)]
+        cleanup = event(prefix+"-unload", str(start + timedelta(days=3)), t0,
+                        *(leg(k,v,None) for k,v in ((a,y),(b,z),(e,x))))
+        alt = expected(history, [root, change], next_day, t1)
+        correct_cleanup = event(prefix+"-cleanup-rev", cleanup["effective_on"], t1,
+                                *(leg(k,alt[k],None) for k in keys if k in alt), manifest=cleanup["manifest_id"])
+        events.extend([root, cycle, progress, finish, change, cleanup, correct_cleanup])
     rng.shuffle(events)
     for offset in range(0, len(events), 19):
         chunk = events[offset:offset + 19]
         assert ingest(chunk + chunk[::3]) == len(chunk)
     assert ingest(events[::-1]) == 0
-    for _ in range(40):
-        day = str(date(2013, 11, 1) + timedelta(days=rng.randrange(72)))
-        instant = datetime(2013, 12, 24, tzinfo=timezone.utc) + timedelta(minutes=rng.randrange(4700))
-        known = instant.isoformat()
-        want = expected(history, events, day, known)
-        observed = snapshot(day, known)
-        assert {key: observed.get(key) for key in keys} == {key: want.get(key) for key in keys}, (day, known)
+    for scene in range(10):
+        for offset in (1, 2, 3):
+            day = str(date(2014, 3, 1) + timedelta(days=4 * scene + offset))
+            for seconds in (1, 60, 61):
+                known = (origin + timedelta(seconds=120 * scene + seconds)).isoformat()
+                assert snapshot(day, known) == expected(history, events, day, known), (day, known)
 
 
 def test_report_uses_decision_time(db, scratch):
@@ -283,7 +370,10 @@ def test_report_uses_decision_time(db, scratch):
     ticket = next(r for r in table(BUNDLED / "tickets.csv") if r["site"] == "LOOM"
                   and (r["site"], r["slot"]) in at_dispatch)
     key = ticket["site"], ticket["slot"]
-    assert ingest([event("report:vacancy", key, CUTOFF, LATE)]) == 1
+    spare = ("QA AUX", "rollback")
+    move = event("report:relocate", CUTOFF, LATE, leg(key, at_dispatch[key], None),
+                 leg(spare, None, at_dispatch[key]))
+    assert ingest([move]) == 1
     case = scratch / "fixture"
     shutil.copytree(BUNDLED, case)
     output = scratch / "candidate" / "sql-report"

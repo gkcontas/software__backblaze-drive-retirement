@@ -13,7 +13,7 @@ The upstream archive has SHA-256 `7f5a53e79b16e695b4b034955806bb3bb194534b169f6e
 
 The [Realism Review evidence](../environment/REALISM_REVIEW.md) contains eight complete calendar views, original archive row coordinates, and an all-row source-to-extract reconciliation. It is packaged for reviewers outside the runtime data directory.
 
-The `environment/db/bootstrap.sql` loader imports these files into the read-only `legacy` schema of `retirement`, retaining all 230,457 observations and deriving 4,654 `(model_code, drive)` catalog entries. The simulated slot history and ticket registry supply the valid `(site, slot)` keys. The migration's baseline knowledge timestamp and the verifier's installation/correction events are simulated; the drive identities and telemetry matched by those events are from the extract.
+The `environment/db/bootstrap.sql` loader imports these files into the read-only `legacy` schema of `retirement`, retaining all 230,457 observations and deriving 4,654 `(model_code, drive)` catalog entries. The simulated slot history and ticket registry supply the valid `(site, slot)` keys. Baseline knowledge time, transfer manifests, and their amendment history are simulated; the drive identities and telemetry matched by those transfers are from the extract.
 
 The supplied planner and portfolio optimizer were moved unchanged from the prior report oracle into `environment/consumer/`. Its `report` adapter exports one read-only PostgreSQL snapshot and obtains slot assignments exclusively via the submitted SQL API. The previous independent report cases remain in `tests/report_regressions.py`; direct PostgreSQL cases live in `tests/test_outputs.py`.
 

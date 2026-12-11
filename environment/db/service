@@ -1,12 +1,14 @@
 #!/bin/bash
 set -euo pipefail
-bin=/usr/lib/postgresql/16/bin
-data=/var/lib/retirement
-install -d -m 0755 -o postgres -g postgres /run/retirement
-runuser -u postgres -- "$bin/pg_ctl" -D "$data" -w -t 30 -l "$data/service.log" start
-stop() { runuser -u postgres -- "$bin/pg_ctl" -D "$data" -m fast -w stop; }
-trap stop EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
-"$@" &
-wait "$!"
+
+if [ "$(id -u)" -eq 0 ]; then
+    /usr/sbin/runuser -u postgres -- /usr/bin/env -i PATH=/usr/bin:/bin HOME=/var/lib/postgresql /opt/retirement/db/do-start
+elif [ "$(id -un)" = "postgres" ]; then
+    /opt/retirement/db/do-start
+else
+    /opt/retirement/db/start-native
+fi
+
+if [ $# -gt 0 ]; then
+    exec "$@"
+fi
