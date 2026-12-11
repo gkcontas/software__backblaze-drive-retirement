@@ -25,6 +25,18 @@ CREATE TABLE slot_history (
     PRIMARY KEY (site, slot, valid_from), FOREIGN KEY (site, slot) REFERENCES slots,
     FOREIGN KEY (model_code, drive) REFERENCES drives, CHECK (valid_to > valid_from)
 );
+CREATE TABLE scan_batches (
+    batch_id text COLLATE "C", received_at timestamptz, effective_on date NOT NULL,
+    withdrawn boolean NOT NULL, PRIMARY KEY (batch_id, received_at)
+);
+CREATE TABLE scan_slots (
+    batch_id text COLLATE "C", received_at timestamptz, site text, slot text,
+    model_code text NOT NULL REFERENCES models, drive_prefix text NOT NULL,
+    smart_5_raw bigint, smart_187_raw bigint, smart_197_raw bigint,
+    PRIMARY KEY (batch_id, received_at, site, slot),
+    FOREIGN KEY (batch_id, received_at) REFERENCES scan_batches,
+    FOREIGN KEY (site, slot) REFERENCES slots
+);
 CREATE TABLE tickets (
     ticket_id text PRIMARY KEY, site text NOT NULL, slot text NOT NULL, pod text NOT NULL,
     minutes integer, cost_units integer, loss_units integer, hold smallint, earliest_day integer, latest_day integer
@@ -46,6 +58,8 @@ CREATE TEMP TABLE seed_slots (LIKE slot_history);
 INSERT INTO drives SELECT DISTINCT m.model_code, s.drive FROM smart s JOIN models m USING (model);
 INSERT INTO slots SELECT site,slot FROM tickets UNION SELECT site,slot FROM seed_slots;
 INSERT INTO slot_history SELECT * FROM seed_slots;
+\copy scan_batches FROM '/app/data/scan_batches.csv' CSV HEADER
+\copy scan_slots FROM '/app/data/scan_slots.csv' CSV HEADER
 \copy windows FROM '/app/data/windows.csv' CSV HEADER
 \copy compatibility FROM '/app/data/compatibility.csv' CSV HEADER
 \copy deliveries FROM '/app/data/deliveries.csv' CSV HEADER

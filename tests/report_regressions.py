@@ -261,13 +261,34 @@ def contingent_dispatch(inputs, audit, curves, tickets, budget):
         bounds = Bounds(np.zeros(width), ub)
         integrality = np.ones(width)
         integrality[n] = 0
-        def optimize(obj, extra=()):
+        def optimize(obj, extra=(), *, first_tail=False):
+            rows = constraints + list(extra)
+            # Either HiGHS presolve setting can certify a worse first gated tail (FEN receipt/amendment).
+            compare = gated and first_tail
+            candidates = []
+            if compare:
+                matrix = np.vstack([row.A for row in rows])
+                lower = np.concatenate([row.lb for row in rows])
+                upper = np.concatenate([row.ub for row in rows])
+                tail_rows = matrix[:, n] == 1
             for presolve in (True, False):
-                res = milp(obj, integrality=integrality, bounds=bounds, constraints=constraints+list(extra),
+                res = milp(obj, integrality=integrality, bounds=bounds, constraints=rows,
                            options={"mip_rel_gap": 0., "presolve": presolve})
                 if res.success:
                     x = np.rint(res.x)
-                    return x
+                    if not compare:
+                        return x
+                    # Recompute the smallest z for the rounded assignment, then check every original row.
+                    x[n] = 0
+                    activity = matrix @ x
+                    x[n] = max(0, np.max(lower[tail_rows] - activity[tail_rows]))
+                    activity[tail_rows] += x[n]
+                    if (np.all((0 <= x) & (x <= ub))
+                            and np.all((lower <= activity) & (activity <= upper))):
+                        candidates.append(x)
+            if compare:
+                assert candidates, "No feasible rounded assignment for the first gated tail"
+                return min(candidates, key=lambda x: x[n])
             raise AssertionError(res.message)
         return scenario_vars, constraints, gains, spend, z, optimize
 
@@ -303,7 +324,7 @@ def contingent_dispatch(inputs, audit, curves, tickets, budget):
             coeff = z + sum(q*gains[s] for s,q in zip(ids,alloc))
             base = sum(q*(ceilings[s]+charge) for s,q in zip(ids,alloc))
             locks.append(LinearConstraint(coeff, base, np.inf))
-        x = optimize(z)
+        x = optimize(z, first_tail=True)
         _, damage = tail_metrics({s: int(gains[s] @ x)-charge for s in ids})
         locks.append(LinearConstraint(z, 0, damage))
         total = sum(weights[s]*gains[s] for s in ids)

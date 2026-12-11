@@ -29,7 +29,7 @@ RUN set -eu; \
 COPY data/ /app/data/
 COPY db/ /opt/retirement/db/
 COPY consumer/ /opt/retirement/
-COPY test.sh test_outputs.py report_regressions.py /tests/
+COPY test.sh test_scans.py test_outputs.py report_regressions.py /tests/
 
 RUN install -d -o root -g root -m 0755 /logs/verifier \
  && chmod 0700 /tests \

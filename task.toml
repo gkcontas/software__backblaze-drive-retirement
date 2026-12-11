@@ -3,8 +3,8 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "terminal/software__backblaze-drive-retirement"
-description = "Reconcile versioned, atomic inventory transfer manifests in a running PostgreSQL 16 maintenance database backed by real Backblaze telemetry. Replay historical assignments as known at dispatch time for a supplied optimizer."
-keywords = ["postgresql", "sql", "bitemporal", "inventory", "transactions", "backblaze"]
+description = "Reconcile partial scanner receipts against real Backblaze SMART telemetry, then replay versioned scans and atomic transfer manifests in PostgreSQL 16 for a historical dispatch optimizer."
+keywords = ["postgresql", "sql", "bitemporal", "inventory", "transactions", "backblaze", "bipartite matching"]
 
 [[task.authors]]
 name = "Gustavo"
@@ -19,15 +19,15 @@ subcategory = "Databases"
 author_name = "Gustavo"
 author_email = "guka3276@expert.micro1.ai"
 tags = ["postgresql", "bitemporal", "transactions", "backblaze"]
-expert_time_estimate_hours = 5.0
+expert_time_estimate_hours = 6.0
 difficulty_explanation = """
-Reconcile work orders whose amendments and withdrawals can change past eligibility throughout a transfer chain. A deterministic daily scheduler must reconsider blocked work, check a shared pre-state, and enforce whole-inventory uniqueness on the simultaneous post-state, including cycles and legacy boundaries. Normalize retries and validate whole batches under concurrent writes independently of replay eligibility.
+Infer only identities forced in every batch-wide injective assignment, including Hall constraints and alternating paths to spare candidates. Reconcile two versioned feeds without falling back to superseded revisions. A deterministic daily scheduler must reconsider blocked work, check shared pre-states, and enforce whole-inventory uniqueness across scan reclamations, manifest cycles and legacy boundaries. Normalize retries and validate whole batches under concurrent writes.
 """
 solution_explanation = """
-An immutable revision ledger is keyed by event ID and by manifest plus knowledge instant. Writers serialize, validate registry references, and normalize time and unordered legs before comparing retries. Reads select visible revisions before filtering by effective date, sweep the legacy boundaries and work days, and repeatedly compare full candidate inventories until no more work can run that day. The supplied optimizer consumes the resulting occupied slots.
+An immutable manifest ledger serializes writers and normalizes retries. Scan candidates come from filtered SMART rows on the effective day. Augmenting paths find a complete matching and test whether each matched edge can be avoided without enumerating assignments. Reads choose visible revisions before filtering by effective date, then apply legacy boundaries, scans in bytewise batch order, and eligible manifests. The supplied optimizer consumes the resulting occupied slots.
 """
 verification_explanation = """
-The separate verifier applies SQL as an unprivileged role. API checks exercise reordered and overlapping retries, invalid-batch and caller rollback, revision selection, competing same-day work, swaps, vacancy, legacy reclamation, and retroactive cascades. An independent Python replay compares full SQL snapshots for shuffled histories across effective and knowledge cutoffs. The supplied report also runs against original and corrected assignments.
+The separate verifier applies SQL as an unprivileged role. Independent Python replay checks shuffled manifests, rollback, concurrency and retroactive cascades. Exhaustive small-graph checks compare audit rows on renamed telemetry and receipts, with a separate dense case to check scaling. Replay tests exercise rescheduling, withdrawals and same-day collisions. The read-only FEN migration report integration checks scan audit, inventory, and every row of all four report CSVs at all four knowledge cutoffs: just before the initial receipt, at receipt, at amendment, and at withdrawal. The independent MILP supplies report expectations from independently reconstructed inventory at each cutoff.
 """
 
 [verifier]

@@ -1,0 +1,4 @@
+batch_id,received_at,effective_on,withdrawn
+FEN-DEC16,2013-12-24T09:00:00Z,2013-12-16,false
+FEN-DEC16,2013-12-25T09:00:00Z,2013-12-16,false
+FEN-DEC16,2013-12-26T09:00:00Z,2013-12-16,true
