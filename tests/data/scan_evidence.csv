@@ -1,0 +1,15 @@
+batch_id,received_at,site,slot,signal_id,smart_attribute,observed_raw,mismatch_penalty
+CRANE-DEC16,2013-12-27T09:00:00Z,CRANE,S05,synthetic-service-dongle,5,21,6
+CRANE-DEC16,2013-12-27T09:00:00Z,CRANE,S05,synthetic-shift-log,5,85,2
+CRANE-DEC16,2013-12-27T09:00:00Z,CRANE,S06,synthetic-service-dongle,5,85,3
+CRANE-DEC16,2013-12-28T09:00:00Z,CRANE,S05,synthetic-service-dongle,5,21,6
+CRANE-DEC16,2013-12-28T09:00:00Z,CRANE,S05,synthetic-shift-log,5,85,2
+CRANE-DEC16,2013-12-28T09:00:00Z,CRANE,S06,synthetic-service-dongle,5,85,3
+RELAY-DEC16,2013-12-30T09:00:00Z,FEN,S07,synthetic-probe-a,5,0,5
+RELAY-DEC16,2013-12-30T09:00:00Z,FEN,S07,synthetic-probe-b,5,312,0
+RELAY-DEC16,2013-12-30T09:00:00Z,LOOM,S08,synthetic-probe-a,5,68,8
+RELAY-DEC16,2013-12-30T09:00:00Z,LOOM,S08,synthetic-probe-b,5,1012,0
+RELAY-DEC16,2013-12-31T09:00:00Z,FEN,S07,synthetic-probe-a,5,0,5
+RELAY-DEC16,2013-12-31T09:00:00Z,FEN,S07,synthetic-probe-b,5,312,0
+RELAY-DEC16,2013-12-31T09:00:00Z,LOOM,S08,synthetic-probe-a,5,68,8
+RELAY-DEC16,2013-12-31T09:00:00Z,LOOM,S08,synthetic-probe-b,5,1012,0

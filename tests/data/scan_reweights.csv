@@ -1,0 +1,9 @@
+batch_id,received_at,site,slot,signal_id,alternate_penalty
+RELAY-DEC16,2013-12-30T09:00:00Z,FEN,S07,synthetic-probe-a,0
+RELAY-DEC16,2013-12-30T09:00:00Z,FEN,S07,synthetic-probe-b,7
+RELAY-DEC16,2013-12-30T09:00:00Z,LOOM,S08,synthetic-probe-a,0
+RELAY-DEC16,2013-12-30T09:00:00Z,LOOM,S08,synthetic-probe-b,9
+RELAY-DEC16,2013-12-31T09:00:00Z,FEN,S07,synthetic-probe-a,0
+RELAY-DEC16,2013-12-31T09:00:00Z,FEN,S07,synthetic-probe-b,7
+RELAY-DEC16,2013-12-31T09:00:00Z,LOOM,S08,synthetic-probe-a,0
+RELAY-DEC16,2013-12-31T09:00:00Z,LOOM,S08,synthetic-probe-b,9

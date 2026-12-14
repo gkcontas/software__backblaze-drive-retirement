@@ -37,6 +37,26 @@ CREATE TABLE scan_slots (
     FOREIGN KEY (batch_id, received_at) REFERENCES scan_batches,
     FOREIGN KEY (site, slot) REFERENCES slots
 );
+-- Synthetic secondary field readings; SMART itself is archived telemetry.
+CREATE TABLE scan_evidence (
+    batch_id text COLLATE "C", received_at timestamptz, site text, slot text,
+    signal_id text, smart_attribute smallint NOT NULL CHECK (smart_attribute IN (5,187,197)),
+    observed_raw bigint NOT NULL, mismatch_penalty integer NOT NULL CHECK (mismatch_penalty >= 0),
+    PRIMARY KEY (batch_id, received_at, site, slot, signal_id),
+    FOREIGN KEY (batch_id, received_at, site, slot) REFERENCES scan_slots
+);
+-- Sparse synthetic overrides for the alternate calibration of a receipt.
+CREATE TABLE scan_reweights (
+    batch_id text COLLATE "C", received_at timestamptz, site text, slot text, signal_id text,
+    alternate_penalty integer NOT NULL CHECK (alternate_penalty >= 0),
+    PRIMARY KEY (batch_id, received_at, site, slot, signal_id),
+    FOREIGN KEY (batch_id, received_at, site, slot, signal_id) REFERENCES scan_evidence
+);
+CREATE TABLE scan_tolerances (
+    batch_id text COLLATE "C", received_at timestamptz,
+    tolerance integer NOT NULL CHECK (tolerance >= 0),
+    PRIMARY KEY (batch_id, received_at), FOREIGN KEY (batch_id, received_at) REFERENCES scan_batches
+);
 CREATE TABLE tickets (
     ticket_id text PRIMARY KEY, site text NOT NULL, slot text NOT NULL, pod text NOT NULL,
     minutes integer, cost_units integer, loss_units integer, hold smallint, earliest_day integer, latest_day integer
@@ -60,6 +80,9 @@ INSERT INTO slots SELECT site,slot FROM tickets UNION SELECT site,slot FROM seed
 INSERT INTO slot_history SELECT * FROM seed_slots;
 \copy scan_batches FROM '/app/data/scan_batches.csv' CSV HEADER
 \copy scan_slots FROM '/app/data/scan_slots.csv' CSV HEADER
+\copy scan_evidence FROM '/app/data/scan_evidence.csv' CSV HEADER
+\copy scan_reweights FROM '/app/data/scan_reweights.csv' CSV HEADER
+\copy scan_tolerances FROM '/app/data/scan_tolerances.csv' CSV HEADER
 \copy windows FROM '/app/data/windows.csv' CSV HEADER
 \copy compatibility FROM '/app/data/compatibility.csv' CSV HEADER
 \copy deliveries FROM '/app/data/deliveries.csv' CSV HEADER
@@ -70,3 +93,11 @@ INSERT INTO policy VALUES (pg_read_file('/app/data/policy.json')::jsonb);
 GRANT SELECT ON ALL TABLES IN SCHEMA legacy TO agent;
 GRANT REFERENCES ON drives, slots TO agent;
 ANALYZE;
+
+-- Only the verifier seeds extra observations. Execute the public API as agent.
+CREATE ROLE fixture LOGIN NOINHERIT;
+GRANT CONNECT ON DATABASE retirement TO fixture;
+GRANT USAGE ON SCHEMA legacy TO fixture;
+GRANT SELECT, INSERT ON calendar, models, smart, drives, slots, slot_history,
+    scan_batches, scan_slots, scan_evidence, scan_reweights, scan_tolerances TO fixture;
+GRANT agent TO fixture WITH INHERIT FALSE;
