@@ -6,3 +6,4 @@
 /jobs/
 /.rv-build-*/
 /.rv-evidence-backup/
+/rv-package.sh
