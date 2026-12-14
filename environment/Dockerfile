@@ -37,3 +37,5 @@ RUN useradd --create-home --shell /bin/bash agent \
 USER postgres
 RUN bash /opt/retirement/db/build-db
 ENV PGHOST=/run/retirement PGDATABASE=retirement
+ENTRYPOINT ["/opt/retirement/db/service"]
+CMD ["sleep", "infinity"]

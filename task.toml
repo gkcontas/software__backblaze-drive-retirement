@@ -49,12 +49,12 @@ network_mode = "allowlist"
 allowed_hosts = []
 mcp_servers = []
 
-# Runs as the configured image user before the agent session begins.
+# Probe the socket without relying on the sandbox's OS identity.
 [environment.healthcheck]
-command = "/opt/retirement/db/service"
+command = "/usr/lib/postgresql/16/bin/pg_isready -h /run/retirement -d retirement -U agent -t 3"
 interval_sec = 2
-timeout_sec = 40
-retries = 3
+timeout_sec = 5
+retries = 15
 
 [verifier.env]
 

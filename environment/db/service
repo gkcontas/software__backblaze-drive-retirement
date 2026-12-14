@@ -1,9 +1,11 @@
 #!/bin/bash
-# Harbor calls this startup check as the image USER before installing the agent.
 set -euo pipefail
-pg_ctl=/usr/lib/postgresql/16/bin/pg_ctl
+bin=/usr/lib/postgresql/16/bin
 data=/var/lib/retirement
-if ! "$pg_ctl" -D "$data" status >/dev/null 2>&1; then
-    "$pg_ctl" -D "$data" -w -t 30 -l "$data/service.log" start
-fi
-exec psql -XAtq -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM legacy.policy'
+"$bin/pg_ctl" -D "$data" -w -t 30 -l "$data/service.log" start
+stop() { "$bin/pg_ctl" -D "$data" -m fast -w stop; }
+trap stop EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+"$@" &
+wait "$!"
