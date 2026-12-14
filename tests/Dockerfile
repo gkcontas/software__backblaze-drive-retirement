@@ -37,6 +37,7 @@ COPY test.sh test_scans.py test_outputs.py report_regressions.py conftest.py /te
 
 RUN useradd --create-home --shell /bin/bash agent \
  && install -d -o agent -g agent /logs/verifier \
+ && install -d -m 0755 -o agent -g agent /logs/artifacts/workspace \
  && chmod 0755 /tests \
  && install -d -m 0700 -o postgres -g postgres /var/lib/retirement \
  && install -d -m 0755 -o postgres -g postgres /run/retirement \
