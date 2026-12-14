@@ -1,6 +1,7 @@
 """Grade only the public SQL API against a fresh PostgreSQL database."""
 import json
 import random
+import secrets
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,7 @@ MIGRATION = Path("/app/submission/migrate.sql")
 
 
 def client(role="agent"):
-    return ["/usr/sbin/runuser", "-u", role, "--", "/usr/bin/psql", "-XqAt",
+    return ["/usr/bin/psql", "-U", role, "-XqAt",
             "-v", "ON_ERROR_STOP=1"]
 
 
@@ -31,12 +32,16 @@ def execute(args=(), variables=None, script=None, *, role="agent", error=False):
         command.extend(("-v", f"{key}={val}"))
     if script is not None:
         command.extend(("-f", "-"))
+    # The verifier-wide deadline in task.toml covers migration and ingestion.
     proc = subprocess.run(command + list(args), input=script, capture_output=True,
-                          text=True, timeout=20, cwd="/app")
+                          text=True, cwd="/app")
     if error:
-        assert proc.returncode == 3 and "ERROR:" in proc.stderr, proc
-    else:
-        assert proc.returncode == 0, proc.stderr
+        if proc.returncode != 3 or "ERROR:" not in proc.stderr:
+            pytest.fail("Invalid batch did not raise a SQL error")
+    elif proc.returncode:
+        if "statement timeout" in proc.stderr:
+            pytest.fail("Snapshot exceeded the 8-second limit")
+        pytest.fail("Migration failed" if args else "Database query failed")
     return proc.stdout.strip()
 
 
@@ -56,6 +61,32 @@ def snapshot(day=CUTOFF, known=DECISION):
     return mapped
 
 
+def scan_replay(site, requests, *, setup="BEGIN READ ONLY;", variables=None, role="agent"):
+    """Give each combined snapshot its own timeout, then roll back the caller's fixture."""
+    bindings = {**(variables or {}), "site": site}
+    statements = [setup, "SET LOCAL statement_timeout = '8s';"]
+    for i, request in enumerate(requests):
+        day, known = f"day{i}", f"known{i}"
+        bindings[day], bindings[known] = request["day"], request["known"]
+        statements.append(f"""
+            SELECT jsonb_build_object(
+                'audit', (SELECT coalesce(jsonb_agg(a), '[]')
+                          FROM maintenance.scan_audit(r.day, r.known) a WHERE a.site = :'site'),
+                'slots', (SELECT coalesce(jsonb_object_agg_unique(s.slot, jsonb_build_array(s.model_code, s.drive)), '{{}}')
+                          FROM maintenance.slots_as_of(r.day, r.known) s WHERE s.site = :'site'))
+            FROM (VALUES (:'{day}'::date, :'{known}'::timestamptz)) AS r(day, known);
+        """)
+    statements.append("ROLLBACK;")
+    result = sql("\n".join(statements), variables=bindings, role=role)
+    return [json.loads(line) for line in result.splitlines()]
+
+
+def assert_audit(actual, expected):
+    key = lambda r: (r["batch_id"], r["site"], r["slot"])
+    if sorted(actual, key=key) != sorted(expected, key=key):
+        pytest.fail("scan_audit returned incorrect rows")
+
+
 def ingest(events, **kw):
     result = sql("SELECT maintenance.ingest(:'batch'::jsonb);",
                  variables={"batch": json.dumps(events)}, **kw)
@@ -72,9 +103,50 @@ def event(ident, effective, known, *legs, manifest=None):
                 learned_at=known, legs=list(legs) or None)
 
 
+def check_signatures():
+    """Check declared outputs even when no rows exist or JSON erases types."""
+    if sql("""
+        SELECT prorettype = 'pg_catalog.int4'::regtype AND NOT proretset
+        FROM pg_catalog.pg_proc
+        WHERE oid = to_regprocedure('maintenance.ingest(jsonb)') AND prokind = 'f';
+    """) != "t":
+        pytest.fail("ingest must return one integer")
+
+    for name, names in (
+        ("scan_audit", ["batch_id", "site", "slot", "status", "model_code", "drive"]),
+        ("slots_as_of", ["site", "slot", "model_code", "drive"]),
+    ):
+        # TABLE/OUT parameters live in pg_proc. A named composite uses pg_attribute.
+        output = rows("""
+            WITH fn AS (
+                SELECT p.*, t.typrelid
+                FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
+                WHERE p.oid = to_regprocedure(:'signature') AND p.prokind = 'f' AND p.proretset
+            ), fields AS (
+                SELECT col, typ, pos FROM fn
+                CROSS JOIN LATERAL unnest(proargnames, proallargtypes, proargmodes)
+                    WITH ORDINALITY AS args(col, typ, mode, pos)
+                WHERE prorettype = 'record'::regtype AND mode IN ('o', 'b', 't')
+                UNION ALL
+                SELECT attname::text, atttypid, attnum
+                FROM fn JOIN pg_catalog.pg_attribute ON attrelid = typrelid
+                WHERE attnum > 0 AND NOT attisdropped
+            )
+            SELECT col, typ = 'pg_catalog.text'::regtype AS is_text FROM fields ORDER BY pos
+        """, variables={"signature": f"maintenance.{name}(date,timestamptz)"})
+        if [field["col"] for field in output] != names:
+            pytest.fail(f"{name} must return the declared columns in order")
+        if not all(field["is_text"] for field in output):
+            pytest.fail(f"{name} must declare every output column as text")
+
+
 def migrate():
-    assert MIGRATION.is_file(), f"missing {MIGRATION}"
-    execute(("-f", str(MIGRATION)))
+    if (MIGRATION.is_symlink() or not MIGRATION.is_file()
+            or set(MIGRATION.parent.iterdir()) != {MIGRATION}):
+        pytest.fail("Submit only a regular migrate.sql file")
+    # The verifier accepts SQL, without giving psql scripts access to its shell.
+    execute(("-c", r"\restrict " + secrets.token_hex(32), "-f", str(MIGRATION)))
+    check_signatures()
 
 
 @pytest.fixture(scope="module")
@@ -94,19 +166,19 @@ def db():
              ("WEST ANNEX", "spare transport"), ("WEST", "ANNEX bay 'spare'"), ("CUTOVER", "reserve")]
     auxiliary = [("QA AUX", slot) for slot in ("validation", "rollback", "left", "right", "shared")]
     for site, slot in extra + auxiliary:
-        sql("INSERT INTO legacy.slots VALUES (:'site', :'slot');", role="postgres",
+        sql("INSERT INTO legacy.slots VALUES (:'site', :'slot');", role="fixture",
             variables={"site": site, "slot": slot})
     sql("INSERT INTO legacy.slot_history VALUES "
         "('CUTOVER','bay-gap','2013-11-01','2013-11-10',:'model',:'drive'), "
         "('CUTOVER','bay-gap','2013-11-19','2014-02-01',:'model',:'drive');",
-        role="postgres", variables=dict(zip(("model", "drive"), devices[0])))
+        role="fixture", variables=dict(zip(("model", "drive"), devices[0])))
     history = rows("SELECT * FROM legacy.slot_history")
     migrate()
     return devices, extra, history
 
 
 def expected(history, events, day, known):
-    """Independent imperative replay using tuple keys and whole-state candidates."""
+    """Independent imperative replay for manifest-only cutoffs (no visible scans)."""
     instant = datetime.fromisoformat(known)
     if instant < datetime.fromisoformat(BASE):
         return {}
@@ -163,6 +235,159 @@ def test_baseline_migration(db):
                           and (h["valid_to"] is None or day < h["valid_to"])}, day
     migrate()
     assert sorted(map(str, rows("SELECT * FROM legacy.slot_history"))) == sorted(map(str, history))
+
+
+def test_dense_weighted_batch(db):
+    """All 128 slots have all 153 candidates before secondary readings."""
+    site, code, prefix = "QA weighted dense", "QA-DENSE", "d863f8b9ad01"
+    batch, day, known = "QA weighted dense batch", "2014-08-04", "2014-08-06T12:00:00Z"
+    setup = """
+        BEGIN;
+        INSERT INTO legacy.calendar VALUES (:'day', 1) ON CONFLICT DO NOTHING;
+        INSERT INTO legacy.models VALUES (:'code', 'QA dense disk', 'test', 'test');
+        INSERT INTO legacy.smart (date, model, drive, failure, smart_5_raw, smart_187_raw)
+        SELECT :'day'::date, 'QA dense disk', 'd-' || :'prefix' || 'a' || lpad(i::text, 3, '0'),
+               0, 0, (i >= 64)::integer
+        FROM generate_series(0, 88) AS g(i)
+        UNION ALL
+        SELECT :'day'::date, 'QA dense disk', 'd-' || :'prefix' || 'b' || lpad(i::text, 3, '0'),
+               0, i, 0
+        FROM generate_series(1, 64) AS g(i);
+        INSERT INTO legacy.drives (model_code, drive)
+        SELECT :'code', drive FROM legacy.smart WHERE date = :'day' AND model = 'QA dense disk';
+        INSERT INTO legacy.slots (site, slot)
+        SELECT :'site', 'flex ' || lpad(i::text, 3, '0') FROM generate_series(0, 63) AS g(i)
+        UNION ALL
+        SELECT :'site', 'fixed ' || lpad(i::text, 3, '0') FROM generate_series(1, 64) AS g(i);
+        INSERT INTO legacy.scan_batches VALUES (:'batch', :'known', :'day', false);
+        INSERT INTO legacy.scan_slots (batch_id, received_at, site, slot, model_code, drive_prefix)
+        SELECT :'batch', :'known', site, slot, :'code', :'prefix' FROM legacy.slots WHERE site = :'site';
+        INSERT INTO legacy.scan_evidence
+        SELECT batch_id, received_at, site, slot, reading.signal, reading.attr, reading.raw, reading.penalty
+        FROM legacy.scan_slots
+        CROSS JOIN LATERAL (VALUES
+            ('raw-5', 5, CASE WHEN slot LIKE 'fixed %' THEN split_part(slot, ' ', 2)::integer ELSE 0 END, 100),
+            ('raw-187', 187, 0, 2)
+        ) AS reading(signal, attr, raw, penalty)
+        WHERE batch_id = :'batch' AND received_at = :'known';
+        INSERT INTO legacy.scan_tolerances VALUES (:'batch', :'known', 2);
+        SET LOCAL ROLE agent;
+    """
+    actual, = scan_replay(site, [dict(day=day, known=known)], setup=setup, role="fixture",
+                          variables=dict(code=code, prefix=prefix, batch=batch, day=day, known=known))
+
+    # A raw-5 mismatch costs 100: each fixed slot must keep its sole match.
+    # Flex slots share 64 zero-cost drives and 25 spares at the tolerance of 2.
+    fixed = {f"fixed {i:03}": [code, f"d-{prefix}b{i:03}"] for i in range(1, 65)}
+    confirmed = [dict(batch_id=batch, site=site, slot=slot, status="CONFIRMED", model_code=model, drive=drive)
+                 for slot, (model, drive) in fixed.items()]
+    ambiguous = [dict(batch_id=batch, site=site, slot=f"flex {i:03}", status="AMBIGUOUS", model_code=None, drive=None)
+                 for i in range(64)]
+    assert_audit(actual["audit"], confirmed + ambiguous)
+    assert actual["slots"] == fixed
+
+
+def test_dense_scalar_tray_rotations_at_tolerance_boundaries(db):
+    """A one-position shift cannot change a single slot without rotating its tray."""
+    site, batch, code = "QA tray bench", "QA tray correction", "QA-TRAY"
+    day = "2014-09-20"
+    knowns = [f"2014-09-{n}T12:00:00Z" for n in (21, 22, 23, 24)]
+    tolerances = (47, 48, 79, 80)
+    setup = """
+        BEGIN;
+        INSERT INTO legacy.calendar VALUES (:'day', 1) ON CONFLICT DO NOTHING;
+        INSERT INTO legacy.models VALUES (:'code', 'QA tray disk', 'test', 'test');
+        INSERT INTO legacy.smart (date, model, drive, failure, smart_5_raw)
+        SELECT :'day'::date, 'QA tray disk', 'd-acafe' || lpad(i::text, 3, '0'), 0, i
+        FROM generate_series(0, 152) AS g(i);
+        INSERT INTO legacy.drives (model_code, drive)
+        SELECT :'code', drive FROM legacy.smart WHERE date = :'day' AND model = 'QA tray disk';
+        INSERT INTO legacy.slots (site, slot)
+        SELECT :'site', lpad(i::text, 3, '0') FROM generate_series(0, 127) AS g(i);
+        INSERT INTO legacy.scan_batches
+        SELECT :'batch', ts, :'day', false
+        FROM unnest(ARRAY[:'receipt0', :'receipt1', :'receipt2', :'receipt3']::timestamptz[]) AS r(ts);
+        INSERT INTO legacy.scan_slots (batch_id, received_at, site, slot, model_code, drive_prefix)
+        SELECT b.batch_id, b.received_at, s.site, s.slot, :'code', 'acafe'
+        FROM legacy.scan_batches b CROSS JOIN legacy.slots s
+        WHERE b.batch_id = :'batch' AND s.site = :'site';
+        INSERT INTO legacy.scan_evidence
+        SELECT batch_id, received_at, site, slot, signal, 5, observed, penalty
+        FROM legacy.scan_slots
+        CROSS JOIN LATERAL (VALUES
+            ('identity', slot::integer, 10001),
+            ('successor', CASE slot::integer WHEN 47 THEN 0 WHEN 127 THEN 48
+                          ELSE slot::integer + 1 END, 10000)
+        ) AS reading(signal, observed, penalty)
+        WHERE batch_id = :'batch';
+        INSERT INTO legacy.scan_tolerances VALUES
+            (:'batch', :'receipt0', :tol0), (:'batch', :'receipt1', :tol1),
+            (:'batch', :'receipt2', :tol2), (:'batch', :'receipt3', :tol3);
+        SET LOCAL ROLE agent;
+    """
+    results = scan_replay(site, [dict(day=day, known=k) for k in knowns],
+                          setup=setup, role="fixture",
+                          variables=dict(code=code, batch=batch, day=day,
+                                         **{f"receipt{i}": k for i, k in enumerate(knowns)},
+                                         **{f"tol{i}": t for i, t in enumerate(tolerances)}))
+
+    # Every slot can use every drive. The identity costs 10000 per slot, the
+    # successor 10001, and all other choices (including spares) 20001. The
+    # all-identity assignment attains the sum of the slot minima, so no other
+    # choices besides identity or successor fit even the largest budget (80).
+    # Choosing a successor displaces the next slot's identity, forcing a full
+    # rotation of that tray at +1 per slot. Thus 128/80/80/0 identities remain
+    # forced: precisely the identities in trays too long to rotate.
+    trays = (range(0, 48), range(48, 128))
+    for actual, tolerance in zip(results, tolerances, strict=True):
+        fixed = {f"{i:03}": [code, f"d-acafe{i:03}"]
+                 for tray in trays if len(tray) > tolerance for i in tray}
+        audit = []
+        for i in range(128):
+            slot = f"{i:03}"
+            model, drive = fixed.get(slot, (None, None))
+            audit.append(dict(batch_id=batch, site=site, slot=slot, model_code=model, drive=drive,
+                              status="CONFIRMED" if slot in fixed else "AMBIGUOUS"))
+        assert_audit(actual["audit"], audit)
+        assert actual["slots"] == fixed, tolerance
+
+
+def test_crane_tolerance_changes_manifest_eligibility(db):
+    """A public scan enables a move; the corrected tolerance revokes it on replay."""
+    _, _, history = db
+    site = "CRANE"
+    before = "2013-12-27T08:59:59.999999Z"
+    receipt, correction, withdrawal = (f"2013-12-{n}T09:00:00Z" for n in (27, 28, 29))
+    x, y = ["S15B", "d-0da6a39d7921f4fd"], ["S15B", "d-0db166287780aeb9"]
+    # S10 is empty on the effective day. The move needs the scan's S05 identity,
+    # not the legacy S05 occupant. The move is rolled back after replay.
+    move = event("crane:scan-conditioned-move", CUTOFF, receipt,
+                 leg((site, "S05"), x, None), leg((site, "S10"), None, x))
+    setup = r"""BEGIN;
+        SELECT maintenance.ingest(:'events'::jsonb) \g /dev/null
+        SET TRANSACTION READ ONLY;
+    """
+    knowns = (before, receipt, correction, withdrawal)
+    results = scan_replay(site, [dict(day=CUTOFF, known=k) for k in knowns],
+                          setup=setup, variables={"events": json.dumps([move])})
+
+    # Derive the unchanged bays from legacy history and the affected bays from
+    # the public receipt, independently of both SQL APIs under test.
+    baseline = {h["slot"]: [h["model_code"], h["drive"]] for h in history if h["site"] == site
+                and h["valid_from"] <= CUTOFF and (h["valid_to"] is None or CUTOFF < h["valid_to"])}
+    cleared = {slot: pair for slot, pair in baseline.items() if slot not in {"S05", "S06"}}
+
+    def audit(status, pairs):
+        return [dict(batch_id="CRANE-DEC16", site=site, slot=slot, status=status, model_code=model, drive=drive)
+                for slot, (model, drive) in zip(("S05", "S06"), pairs, strict=True)]
+
+    wanted = [([], baseline),
+              (audit("CONFIRMED", (x, y)), {**cleared, "S06": y, "S10": x}),
+              (audit("AMBIGUOUS", ((None, None), (None, None))), cleared),
+              ([], baseline)]
+    for result, known, (audit_rows, occupied) in zip(results, knowns, wanted, strict=True):
+        assert_audit(result["audit"], audit_rows)
+        assert result["slots"] == occupied, known
 
 
 def test_valid_replay_and_two_clocks(db):
@@ -379,11 +604,8 @@ def test_report_uses_decision_time(db, scratch):
     output = scratch / "candidate" / "sql-report"
 
     def report(instant):
-        return replay(case, output, ["/usr/sbin/runuser", "-u", "agent", "--", "/opt/retirement/report",
-                                     instant, str(output)])
+        return replay(case, output, ["/opt/retirement/report", instant, str(output)])
 
-    # pytest's old regression scratch uses nobody; make this output parent agent-owned.
-    shutil.chown(output.parent, user="agent", group="agent")
     _, old, _ = report(DECISION)
     slots = [r for r in table(case / "slot_history.csv") if (r["site"], r["slot"]) != key]
     write_table(case / "slot_history.csv", SLOTS, [tuple(r[k] for k in SLOTS) for r in slots])

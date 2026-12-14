@@ -5,7 +5,6 @@ import hashlib
 import itertools
 import json
 import os
-import pwd
 import random
 import subprocess
 import tempfile
@@ -515,11 +514,8 @@ def write_table(path, fields, rows):
 def scratch():
     with tempfile.TemporaryDirectory(prefix="retirement-verifier-") as directory:
         root = Path(directory)
-        root.chmod(0o755)
         result_home = root / "candidate"
         result_home.mkdir()
-        nobody = pwd.getpwnam("nobody")
-        os.chown(result_home, nobody.pw_uid, nobody.pw_gid)
         yield root
 
 
@@ -533,11 +529,10 @@ def replay(inputs, output, command=None):
     episodes, audit, dispatch, ledger = expectations(inputs)
     has_scenarios = ledger is not None
     proc = subprocess.run(
-        command or ["/usr/sbin/runuser", "-u", "nobody", "--", "/usr/bin/python3",
-                    str(PLANNER), str(inputs), str(output)],
+        command or ["/usr/bin/python3", str(PLANNER), str(inputs), str(output)],
         cwd=output.parent, text=True, capture_output=True, timeout=45,
     )
-    assert proc.returncode == 0, (proc.stderr + proc.stdout)[-3000:]
+    assert proc.returncode == 0, "Report command failed"
     assert hashes(inputs) == before, "the input files changed"
 
     if has_scenarios:
@@ -557,7 +552,7 @@ def replay(inputs, output, command=None):
             assert next(records, None) == list(header), f"{name} header"
             for index, (actual, wanted) in enumerate(itertools.zip_longest(records, rows), start=2):
                 assert wanted is not None and actual == [str(value) for value in wanted], (
-                    f"{name} line {index}: got {actual}, expected {wanted}"
+                    f"{name} line {index} differs"
                 )
     return episodes, audit, dispatch
 
