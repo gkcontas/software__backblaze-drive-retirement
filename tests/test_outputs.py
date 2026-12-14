@@ -118,10 +118,16 @@ def check_signatures():
     ):
         # TABLE/OUT parameters live in pg_proc. A named composite uses pg_attribute.
         output = rows("""
-            WITH fn AS (
-                SELECT p.*, t.typrelid
-                FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_type t ON t.oid = p.prorettype
+            WITH RECURSIVE fn AS (
+                SELECT p.* FROM pg_catalog.pg_proc p
                 WHERE p.oid = to_regprocedure(:'signature') AND p.prokind = 'f' AND p.proretset
+            ), result_type AS (
+                -- Unwrap domains on the whole row, never on individual columns.
+                SELECT typrelid, typbasetype
+                FROM pg_catalog.pg_type t JOIN fn ON t.oid = fn.prorettype
+                UNION ALL
+                SELECT t.typrelid, t.typbasetype
+                FROM pg_catalog.pg_type t JOIN result_type r ON t.oid = r.typbasetype
             ), fields AS (
                 SELECT col, typ, pos FROM fn
                 CROSS JOIN LATERAL unnest(proargnames, proallargtypes, proargmodes)
@@ -129,7 +135,7 @@ def check_signatures():
                 WHERE prorettype = 'record'::regtype AND mode IN ('o', 'b', 't')
                 UNION ALL
                 SELECT attname::text, atttypid, attnum
-                FROM fn JOIN pg_catalog.pg_attribute ON attrelid = typrelid
+                FROM result_type JOIN pg_catalog.pg_attribute ON attrelid = typrelid
                 WHERE attnum > 0 AND NOT attisdropped
             )
             SELECT col, typ = 'pg_catalog.text'::regtype AS is_text FROM fields ORDER BY pos

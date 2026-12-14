@@ -1,0 +1,13 @@
+# Harbor shares the loopback interface under the task's allowlist policy.
+services:
+  inventory:
+    build:
+      context: .
+      dockerfile: db/Dockerfile
+    user: postgres
+    command: ["postgres", "-D", "/var/lib/retirement", "-c", "listen_addresses=127.0.0.1"]
+    healthcheck:
+      test: ["CMD", "psql", "-XAtq", "-h", "127.0.0.1", "-U", "agent", "-d", "retirement", "-c", "SELECT 1 FROM legacy.policy"]
+      interval: 2s
+      timeout: 5s
+      retries: 15

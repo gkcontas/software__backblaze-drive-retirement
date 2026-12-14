@@ -49,9 +49,9 @@ network_mode = "allowlist"
 allowed_hosts = []
 mcp_servers = []
 
-# Probe the socket without relying on the sandbox's OS identity.
+# Check the same database and permissions the report will use.
 [environment.healthcheck]
-command = "/usr/lib/postgresql/16/bin/pg_isready -h /run/retirement -d retirement -U agent -t 3"
+command = "psql -XAtq -h 127.0.0.1 -U agent -d retirement -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM legacy.policy'"
 interval_sec = 2
 timeout_sec = 5
 retries = 15

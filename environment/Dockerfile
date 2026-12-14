@@ -19,23 +19,15 @@ RUN apt-get update \
 RUN mkdir -p /app /logs/verifier
 # === END realm base ===
 
-RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d \
- && apt-get update \
- && apt-get install -y --no-install-recommends postgresql-16 postgresql-client-16 \
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends postgresql-client-16 \
  && rm -rf /var/lib/apt/lists/*
 
 COPY data/ /app/data/
-COPY db/ /opt/retirement/db/
 COPY consumer/ /opt/retirement/
-
 RUN useradd --create-home --shell /bin/bash agent \
  && install -d -o agent -g agent /app/submission /app/output \
- && install -d -m 0700 -o postgres -g postgres /var/lib/retirement \
- && install -d -m 0755 -o postgres -g postgres /run/retirement \
- && chmod 0755 /opt/retirement/report /opt/retirement/db/service
+ && chmod 0755 /opt/retirement/report
 
-USER postgres
-RUN bash /opt/retirement/db/build-db
-ENV PGHOST=/run/retirement PGDATABASE=retirement
-ENTRYPOINT ["/opt/retirement/db/service"]
-CMD ["sleep", "infinity"]
+ENV PGHOST=127.0.0.1 PGDATABASE=retirement PGUSER=agent PGCONNECT_TIMEOUT=3
+USER agent
