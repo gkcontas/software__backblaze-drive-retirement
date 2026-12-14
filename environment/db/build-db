@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
 initdb -D "$PGDATA" --no-locale --encoding=UTF8 --auth-local=peer --auth-host=reject
-# No published port. Only the restricted agent role may connect over loopback.
+# Accept only the task role and database on directly attached networks.
+# initdb's reject rules still cover all other TCP clients.
 {
-    echo "host retirement agent 127.0.0.1/32 trust"
+    echo "host retirement agent samenet trust"
     cat "$PGDATA/pg_hba.conf"
 } > "$PGDATA/hba.new"
 mv "$PGDATA/hba.new" "$PGDATA/pg_hba.conf"

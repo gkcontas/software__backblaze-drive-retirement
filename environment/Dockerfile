@@ -29,5 +29,6 @@ RUN useradd --create-home --shell /bin/bash agent \
  && install -d -o agent -g agent /app/submission /app/output \
  && chmod 0755 /opt/retirement/report
 
-ENV PGHOST=127.0.0.1 PGDATABASE=retirement PGUSER=agent PGCONNECT_TIMEOUT=3
+# libpq tries shared loopback first, then the Compose service on a bridge.
+ENV PGHOST=127.0.0.1,inventory PGDATABASE=retirement PGUSER=agent PGCONNECT_TIMEOUT=3
 USER agent

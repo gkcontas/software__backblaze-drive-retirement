@@ -51,9 +51,9 @@ mcp_servers = []
 
 # Check the same database and permissions the report will use.
 [environment.healthcheck]
-command = "psql -XAtq -h 127.0.0.1 -U agent -d retirement -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM legacy.policy'"
+command = "psql -XAtq -h 127.0.0.1,inventory -U agent -d retirement -v ON_ERROR_STOP=1 -c 'SELECT 1 FROM legacy.policy'"
 interval_sec = 2
-timeout_sec = 5
+timeout_sec = 10
 retries = 15
 
 [verifier.env]
