@@ -1,4 +1,0 @@
-services:
-  main:
-    entrypoint: ["/opt/retirement/db/service"]
-    command: ["sleep", "infinity"]

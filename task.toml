@@ -3,8 +3,8 @@ artifacts = ["/app/submission"]
 
 [task]
 name = "terminal/software__backblaze-drive-retirement"
-description = "Reconcile partial scanner receipts against real Backblaze SMART telemetry, then replay versioned scans and atomic transfer manifests in PostgreSQL 16 for a historical dispatch optimizer."
-keywords = ["postgresql", "sql", "bitemporal", "inventory", "transactions", "backblaze", "bipartite matching"]
+description = "Reconcile synthetic scanner receipts and competing penalty calibrations against real Backblaze SMART telemetry, then replay versioned scans and atomic transfer manifests in PostgreSQL 16 for a historical dispatch optimizer."
+keywords = ["postgresql", "sql", "bitemporal", "inventory", "transactions", "backblaze", "robust assignment"]
 
 [[task.authors]]
 name = "Gustavo"
@@ -21,19 +21,19 @@ author_email = "guka3276@expert.micro1.ai"
 tags = ["postgresql", "bitemporal", "transactions", "backblaze"]
 expert_time_estimate_hours = 6.0
 difficulty_explanation = """
-Infer only identities forced in every batch-wide injective assignment, including Hall constraints and alternating paths to spare candidates. Reconcile two versioned feeds without falling back to superseded revisions. A deterministic daily scheduler must reconsider blocked work, check shared pre-states, and enforce whole-inventory uniqueness across scan reclamations, manifest cycles and legacy boundaries. Normalize retries and validate whole batches under concurrent writes.
+Infer identities forced across near-optimal injective assignments. Minimize the worse of two batch-wide disagreement totals for the same assignment, coupling even disconnected candidate components. Retain identity witnesses that can fit despite dominated cost vectors. Independent readings may conflict, absent SMART values incur penalties, and alternatives can displace several slots toward a spare. Reconcile versioned feeds without falling back to superseded revisions. The daily scheduler reconsiders blocked work, checks shared pre-states and enforces whole-inventory uniqueness. Normalize retries and validate batches under concurrent writes.
 """
 solution_explanation = """
-An immutable manifest ledger serializes writers and normalizes retries. Scan candidates come from filtered SMART rows on the effective day. Augmenting paths find a complete matching and test whether each matched edge can be avoided without enumerating assignments. Reads choose visible revisions before filtering by effective date, then apply legacy boundaries, scans in bytewise batch order, and eligible manifests. The supplied optimizer consumes the resulting occupied slots.
+An immutable manifest ledger serializes writers and normalizes retries. Same-day hard SMART filters define candidate edges; revision-scoped synthetic evidence and sparse reweights define bigint costs. For recalibrated batches, enumerate matchings within each connected component, merge nondominated cost vectors, then check every local identity witness against prefix and suffix frontiers. The scalar path uses rectangular Hungarian matching and shortest reduced-cost residual cycles, including a spare-drive hub. Hard-only receipts use augmenting paths. Reads apply legacy boundaries, visible scans in bytewise batch order, and eligible manifests; the supplied optimizer consumes the resulting occupied slots.
 """
 verification_explanation = """
-The separate verifier applies SQL as an unprivileged role. Independent Python replay checks shuffled manifests, rollback, concurrency and retroactive cascades. Exhaustive small-graph checks compare audit rows on renamed telemetry and receipts, with a separate dense case to check scaling. Replay tests exercise rescheduling, withdrawals and same-day collisions. The read-only FEN migration report integration checks scan audit, inventory, and every row of all four report CSVs at all four knowledge cutoffs: just before the initial receipt, at receipt, at amendment, and at withdrawal. The independent MILP supplies report expectations from independently reconstructed inventory at each cutoff.
+The isolated verifier accepts only migrate.sql, runs it as agent with psql in restricted mode, and checks declared PostgreSQL result types and column order before replay. Independent replay checks manifests, rollback, concurrency and retroactive cascades. Exhaustive tiny-graph checks cover missing telemetry, sparse overrides, spares, bigint costs, tolerance and dominated witnesses. Independent subtotal DP checks exact identities on 32 swappable pairs. Dense scalar cases include a closed-form check of two cyclic tray shifts at four tolerance boundaries; each audit/inventory snapshot has the same 8-second timeout. FEN, CRANE and the two-site RELAY integration check audit and inventory through receipt, amendment and withdrawal. RELAY also enables a same-day manifest only in the initial revision. FEN and CRANE exercise the SQL-backed report with independently reconstructed inventory.
 """
 
 [verifier]
 timeout_sec = 300.0
 environment_mode = "separate"
-user = "root"
+user = "agent"
 
 [agent]
 timeout_sec = 7200.0
@@ -48,6 +48,13 @@ gpus = 0
 network_mode = "allowlist"
 allowed_hosts = []
 mcp_servers = []
+
+# Runs as the configured image user before the agent session begins.
+[environment.healthcheck]
+command = "/opt/retirement/db/service"
+interval_sec = 2
+timeout_sec = 40
+retries = 3
 
 [verifier.env]
 

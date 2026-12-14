@@ -1,6 +1,8 @@
-FROM ubuntu:24.04@sha256:c279a739b31ead4ebc3e9ce04937eb8b612799b52c26133eb3b4a056d08c31a6
+FROM postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d AS roots
 
-USER root
+FROM ubuntu:24.04@sha256:c279a739b31ead4ebc3e9ce04937eb8b612799b52c26133eb3b4a056d08c31a6 AS packages
+
+COPY --from=roots /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8 \
@@ -13,28 +15,36 @@ WORKDIR /app
 RUN set -eu; \
     printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; \
     sources=/etc/apt/sources.list.d/ubuntu.sources; \
-    release_sha=cdb2f31d809f589719a53c6ad15f255b27569c4059542ada282aaa21b8e164b0; \
-    set -- python3=3.12.3-0ubuntu1 python3-pytest=7.4.4-1 \
-           python3-scipy=1.11.4-6build1 python3-numpy=1:1.26.4+ds-6ubuntu1 \
-           util-linux=2.39.3-9ubuntu6 postgresql-16=16.2-1ubuntu4 \
-           postgresql-client-16=16.2-1ubuntu4; \
     rm -rf /var/lib/apt/lists/*; \
-    printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' > "$sources"; \
-    apt-get -o Acquire::Languages=none -o Acquire::Retries=2 update --error-on=any; \
-    printf '%s  %s\n' "$release_sha" /var/lib/apt/lists/archive.ubuntu.com_ubuntu_dists_noble_InRelease | sha256sum -c -; \
-    apt-get install -y --no-install-recommends "$@"; \
-    rm -rf /var/lib/apt/lists/*; \
-    rm "$sources"
+    printf 'Types: deb\nURIs: https://snapshot.ubuntu.com/ubuntu/20261201T000000Z/\nSuites: noble noble-updates\nComponents: main universe\nSigned-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n' > "$sources"; \
+    apt-get -o Acquire::Languages=none -o Acquire::Retries=5 -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true update --error-on=any; \
+    apt-get -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true \
+        -o Acquire::Retries=5 install -y --no-install-recommends \
+        python3 python3-pytest python3-scipy python3-numpy postgresql-16 postgresql-client-16; \
+    rm -rf /var/lib/apt/lists/* "$sources"; \
+    dpkg-query -W -f='${db:Status-Status}\t${binary:Package}=${Version}\n' > /tmp/installed; \
+    awk '$1 == "installed" {print $2}' /tmp/installed | LC_ALL=C sort > /tmp/packages.actual; \
+    rm /tmp/installed
+
+FROM packages
+COPY packages.lock /opt/retirement/packages.lock
+RUN diff -u /opt/retirement/packages.lock /tmp/packages.actual && rm /tmp/packages.actual
 
 COPY data/ /app/data/
 COPY db/ /opt/retirement/db/
 COPY consumer/ /opt/retirement/
-COPY test.sh test_scans.py test_outputs.py report_regressions.py /tests/
+COPY test.sh test_scans.py test_outputs.py report_regressions.py conftest.py /tests/
 
-RUN install -d -o root -g root -m 0755 /logs/verifier \
- && chmod 0700 /tests \
- && useradd --create-home --shell /bin/bash agent \
- && chmod 0755 /opt/retirement/report /opt/retirement/db/service \
- && bash /opt/retirement/db/build-db
+RUN useradd --create-home --shell /bin/bash agent \
+ && install -d -o agent -g agent /logs/verifier \
+ && chmod 0755 /tests \
+ && install -d -m 0700 -o postgres -g postgres /var/lib/retirement \
+ && install -d -m 0755 -o postgres -g postgres /run/retirement \
+ && chmod 0755 /opt/retirement/report /opt/retirement/db/service
 
+USER postgres
+RUN bash /opt/retirement/db/build-db
 ENV PGHOST=/run/retirement PGDATABASE=retirement
+HEALTHCHECK --interval=2s --timeout=3s --start-period=10s CMD psql -XAtqc 'SELECT 1 FROM legacy.policy'
+ENTRYPOINT ["/opt/retirement/db/service"]
+CMD ["sleep", "infinity"]
